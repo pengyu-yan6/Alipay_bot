@@ -6,11 +6,12 @@ import time
 import asyncio
 import threading
 import requests
+import sqlite3  # 添加这行导入
 from flask import Flask, render_template, request, redirect, url_for, jsonify, flash
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 from bot_common import (
     init_db, generate_alipay_url, generate_qr_code, get_orders, update_order, get_order_by_id,
-    get_products, add_product, update_product, delete_product, get_product_by_id
+    get_products, add_product, update_product, delete_product, get_product_by_id, create_order
 )
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID
 
@@ -123,11 +124,20 @@ def buy_product_route(product_id):
         if status != 'active':
             return "商品已下架", 400
         
-        # 生成订单ID
-        order_id = f"product_{product_id}_{int(time.time())}"
+        # 生成商品说明
+        subject = f"{name} - {description}" if description else name
+        
+        # 创建订单记录到数据库（关键修复！）
+        order_id = create_order(
+            user_id="web_user",  # Web端用户标识
+            amount=float(price),
+            chat_id=None,
+            message_id=None,
+            username="web_user",
+            subject=subject
+        )
         
         # 生成支付URL
-        subject = f"{name} - {description}" if description else name
         payment_url = generate_alipay_url(order_id, price, subject)
         
         if not payment_url:
@@ -546,7 +556,8 @@ def list_orders():
         html += "<tr><th>订单ID</th><th>用户ID</th><th>金额</th><th>状态</th><th>创建时间</th><th>操作</th></tr>"
         
         for order in orders:
-            order_id, user_id, amount, status, created_at = order
+            # 正确解包所有字段
+            order_id, user_id, amount, status, chat_id, message_id, username, created_at, subject = order
             test_url = f"/test-payment-callback?order_id={order_id}"
             html += f"<tr><td>{order_id}</td><td>{user_id}</td><td>{amount}</td><td>{status}</td><td>{created_at}</td>"
             if status == 'pending':
@@ -560,3 +571,53 @@ def list_orders():
         
     except Exception as e:
         return f"Error: {str(e)}"
+
+
+@app.route('/clear_orders', methods=['POST'])
+def clear_orders():
+    """清除所有订单数据"""
+    try:
+        conn = sqlite3.connect('database.db')
+        c = conn.cursor()
+        
+        # 获取清除前的订单数量
+        c.execute("SELECT COUNT(*) FROM orders")
+        count_before = c.fetchone()[0]
+        
+        # 清除所有订单
+        c.execute("DELETE FROM orders")
+        conn.commit()
+        conn.close()
+        
+        logging.info(f"已清除 {count_before} 条订单记录")
+        flash(f'成功清除 {count_before} 条订单记录', 'success')
+        
+    except Exception as e:
+        logging.error(f"清除订单失败: {e}")
+        flash(f'清除订单失败: {str(e)}', 'error')
+    
+    return redirect(url_for('index'))
+
+@app.route('/clear_orders_confirm')
+def clear_orders_confirm():
+    """显示清除订单确认页面"""
+    try:
+        conn = sqlite3.connect('database.db')
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM orders")
+        order_count = c.fetchone()[0]
+        conn.close()
+        
+        return f"""
+        <div style="text-align: center; padding: 50px; font-family: Arial, sans-serif;">
+            <h2>确认清除订单数据</h2>
+            <p>当前共有 <strong>{order_count}</strong> 条订单记录</p>
+            <p style="color: red;"><strong>警告：此操作不可恢复！</strong></p>
+            <form method="post" action="/clear_orders" style="margin: 20px;">
+                <button type="submit" style="background-color: #dc3545; color: white; padding: 10px 20px; border: none; border-radius: 5px; font-size: 16px; cursor: pointer;">确认清除所有订单</button>
+            </form>
+            <a href="/" style="color: #007bff; text-decoration: none;">取消并返回</a>
+        </div>
+        """
+    except Exception as e:
+        return f"获取订单数量失败: {str(e)}", 500

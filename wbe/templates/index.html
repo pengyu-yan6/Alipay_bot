@@ -176,8 +176,15 @@
                                         <td>{{ product[4] or '-' }}</td>
                                         <td>{{ product[6] }}</td>
                                         <td>
-                                            <button class="btn btn-sm btn-outline-primary" onclick="editProduct({{ product[0] }}, '{{ product[1] }}', '{{ product[2] or '' }}', {{ product[3] }}, '{{ product[4] or '' }}')"
-                                                data-bs-toggle="modal" data-bs-target="#editModal">
+                                            <button class="btn btn-sm btn-outline-primary" 
+                                                data-product-id="{{ product[0] }}"
+                                                data-product-name="{{ product[1] }}"
+                                                data-product-description="{{ product[2] or '' }}"
+                                                data-product-price="{{ product[3] }}"
+                                                data-product-category="{{ product[4] or '' }}"
+                                                data-bs-toggle="modal" 
+                                                data-bs-target="#editModal"
+                                                onclick="editProductFromData(this)">
                                                 <i class="bi bi-pencil"></i>
                                             </button>
                                             <form action="/delete_product/{{ product[0] }}" method="post" class="d-inline" 
@@ -199,10 +206,14 @@
             <!-- 订单记录标签页 -->
             <div class="tab-pane fade" id="orders" role="tabpanel">
                 <div class="card">
-                    <div class="card-header">
-                        <i class="bi bi-list-ul"></i> 订单记录
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-list-ul"></i> 订单记录</span>
+                        <a href="/clear_orders_confirm" class="btn btn-danger btn-sm" onclick="return confirm('确定要清除所有订单数据吗？此操作不可恢复！')">
+                            <i class="bi bi-trash"></i> 清除订单数据
+                        </a>
                     </div>
                     <div class="card-body">
+                        {% if orders %}
                         <div class="table-responsive">
                             <table class="table table-striped">
                                 <thead>
@@ -221,22 +232,42 @@
                                         <td>{{ order[0] }}</td>
                                         <td>{{ order[1] }}</td>
                                         <td>¥{{ "%.2f"|format(order[2]) }}</td>
-                                        <td>{{ order[8] if order|length > 8 else '-' }}</td>
+                                        <!-- 修改商品说明显示逻辑 -->
+                                        <td>
+                                            {% if order|length > 8 and order[8] %}
+                                            {{ order[8] }}
+                                            {% else %}
+                                            充值{{ "%.2f"|format(order[2]) }}元
+                                            {% endif %}
+                                        </td>
                                         <td>
                                             {% if order[3] == 'completed' %}
                                             <span class="badge bg-success">已完成</span>
                                             {% elif order[3] == 'pending' %}
                                             <span class="badge bg-warning">待支付</span>
+                                            {% elif order[3] == 'cancelled' %}
+                                            <span class="badge bg-secondary">已取消</span>
                                             {% else %}
                                             <span class="badge bg-secondary">{{ order[3] }}</span>
                                             {% endif %}
                                         </td>
-                                        <td>{{ order[7] if order|length > 7 else order[4] }}</td>
+                                        <td>
+                                            {% if order|length > 7 and order[7] %}
+                                                <span title="{{ order[7] }}">{{ order[7] }}</span>
+                                            {% else %}
+                                                <span class="text-muted">时间未知</span>
+                                            {% endif %}
+                                        </td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
                             </table>
                         </div>
+                        {% else %}
+                        <div class="alert alert-info text-center">
+                            <i class="bi bi-info-circle"></i> 暂无订单记录
+                        </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -287,6 +318,16 @@
             document.getElementById('edit_description').value = description;
             document.getElementById('edit_price').value = price;
             document.getElementById('edit_category').value = category;
+        }
+        
+        function editProductFromData(button) {
+            const id = button.getAttribute('data-product-id');
+            const name = button.getAttribute('data-product-name');
+            const description = button.getAttribute('data-product-description');
+            const price = button.getAttribute('data-product-price');
+            const category = button.getAttribute('data-product-category');
+            
+            editProduct(id, name, description, price, category);
         }
     </script>
 </body>

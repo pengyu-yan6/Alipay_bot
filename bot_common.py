@@ -43,6 +43,7 @@ def init_db():
             c.execute("DROP TABLE orders")
             
             # 创建新表结构
+            # 在init_db函数中，修改orders表创建语句
             c.execute('''CREATE TABLE orders
                          (
                              id TEXT PRIMARY KEY,
@@ -52,7 +53,8 @@ def init_db():
                              chat_id TEXT,
                              message_id INTEGER,
                              username TEXT,
-                             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                             subject TEXT
                          )''')
             
             # 迁移数据（为旧数据生成新的字符串ID）
@@ -105,7 +107,8 @@ def init_db():
                          chat_id TEXT,
                          message_id INTEGER,
                          username TEXT,
-                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                         subject TEXT
                      )''')
         logging.info("已创建orders表")
     
@@ -199,6 +202,9 @@ def generate_unique_order_id():
     unique_id = str(uuid.uuid4())[:8]
     return f"{timestamp}_{unique_id}"
 
+# 在create_order函数中添加明确的时间戳
+from datetime import datetime
+
 def create_order(user_id, amount, chat_id=None, message_id=None, username=None, subject=None):
     """创建新订单 - 支持自定义商品说明"""
     conn = sqlite3.connect('database.db')
@@ -222,16 +228,22 @@ def create_order(user_id, amount, chat_id=None, message_id=None, username=None, 
         if not subject:
             subject = f"充值{amount}元"
         
-        # 确保所有参数类型正确
-        c.execute("INSERT INTO orders (id, user_id, amount, status, chat_id, message_id, username, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        # 获取当前本地时间
+        from datetime import datetime, timezone, timedelta
+        # 设置为中国时区 (UTC+8)
+        china_tz = timezone(timedelta(hours=8))
+        current_time = datetime.now(china_tz).strftime('%Y-%m-%d %H:%M:%S')
+        
+        # 确保所有参数类型正确，明确设置创建时间
+        c.execute("INSERT INTO orders (id, user_id, amount, status, chat_id, message_id, username, subject, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                   (str(unique_order_id), str(user_id), float(amount), 'pending', 
                    str(chat_id) if chat_id else None, 
                    int(message_id) if message_id else None, 
                    str(username) if username else None,
-                   str(subject)))
+                   str(subject), current_time))
         
         conn.commit()
-        logging.info(f"创建新订单成功: {unique_order_id}, 用户: {user_id}, 金额: {amount}")
+        logging.info(f"创建新订单成功: {unique_order_id}, 用户: {user_id}, 金额: {amount}, 时间: {current_time}")
         return unique_order_id
         
     except Exception as e:

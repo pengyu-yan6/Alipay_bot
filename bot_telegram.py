@@ -54,21 +54,17 @@ async def recharge(update: Update, context: CallbackContext):
                     callback_data = f"product_{product_id}"
                     row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
             keyboard.append(row)
-
     
-    # 添加固定金额充值按钮
-    keyboard.extend([
-
-        [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
-    ])
+    # 只保留自定义金额充值选项
+    keyboard.append([InlineKeyboardButton("🎯 自定义金额充值", callback_data='custom_amount')])
     
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     message_text = "🎉 欢迎使用充值系统！\n\n"
     if products:
-        message_text += "📦 选择商品直接购买，或选择下方自定义充值："
+        message_text += "📦 选择商品直接购买，或选择自定义金额充值："
     else:
-        message_text += "💰 请选择充值金额："
+        message_text += "💰 暂无商品，请选择自定义金额充值："
     
     await update.message.reply_text(message_text, reply_markup=reply_markup)
 
