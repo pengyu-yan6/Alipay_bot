@@ -399,14 +399,21 @@ def set_config(key, value):
     conn.commit()
     conn.close()
 
+# 当前代码缺乏异常处理
 def get_all_configs():
-    """获取所有配置"""
-    conn = sqlite3.connect('database.db')
-    c = conn.cursor()
-    c.execute("SELECT * FROM system_config ORDER BY config_key")
-    configs = c.fetchall()
-    conn.close()
-    return configs
+    try:
+        conn = sqlite3.connect('database.db')
+        c = conn.cursor()
+        c.execute("SELECT config_key, config_value FROM system_config")
+        configs = c.fetchall()
+        conn.close()
+        return {config[0]: config[1] for config in configs}
+    except sqlite3.Error as e:
+        logging.error(f"数据库操作失败: {e}")
+        return {}
+    except Exception as e:
+        logging.error(f"获取配置失败: {e}")
+        return {}
 
 def update_env_file(configs):
     """更新.env文件"""

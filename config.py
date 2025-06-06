@@ -82,27 +82,32 @@ if __name__ == '__main__':
     print("\n环境变量加载成功，配置验证通过!")
 
 # 在文件末尾添加
+# 当前验证逻辑过于简单
 def validate_alipay_config():
-    """验证支付宝配置"""
     issues = []
-    
     if not alipay_config.app_id:
         issues.append("缺少 ALIPAY_APP_ID")
+    # 只检查是否存在，没有验证格式
+    elif not alipay_config.app_id.isdigit():
+        issues.append("ALIPAY_APP_ID 格式不正确，应为纯数字")
     
-    if not alipay_config.server_url:
-        issues.append("缺少 ALIPAY_SERVER_URL")
-    
+    # 检查私钥格式
     if not alipay_config.app_private_key:
         issues.append("缺少 ALIPAY_PRIVATE_KEY")
+    elif not alipay_config.app_private_key.startswith('-----BEGIN'):
+        issues.append("ALIPAY_PRIVATE_KEY 格式不正确")
     
+    # 检查公钥格式
     if not alipay_config.alipay_public_key:
         issues.append("缺少 ALIPAY_PUBLIC_KEY")
+    elif not alipay_config.alipay_public_key.startswith('-----BEGIN'):
+        issues.append("ALIPAY_PUBLIC_KEY 格式不正确")
     
-    # 检查是否是沙箱环境
-    if 'sandbox' in alipay_config.server_url:
-        logger.info("当前使用支付宝沙箱环境")
-        if ALIPAY_NOTIFY_URL and '127.0.0.1' in ALIPAY_NOTIFY_URL:
-            issues.append("沙箱环境的回调地址不能使用本地地址")
+    # 检查服务器URL
+    if not alipay_config.server_url:
+        issues.append("缺少 ALIPAY_SERVER_URL")
+    elif not alipay_config.server_url.startswith('https://'):
+        issues.append("ALIPAY_SERVER_URL 必须使用HTTPS")
     
     if issues:
         logger.error(f"支付宝配置问题: {', '.join(issues)}")
@@ -116,6 +121,18 @@ if __name__ != '__main__':
     validate_alipay_config()
 
 # ==================== 客服配置 ====================
-CUSTOMER_SERVICE_URL = os.getenv('CUSTOMER_SERVICE_URL', 'https://t.me/your_support_bot')
+CUSTOMER_SERVICE_URL = os.getenv('CUSTOMER_SERVICE_URL', 'https://t.me/ikun1_bot')
 CUSTOMER_SERVICE_PHONE = os.getenv('CUSTOMER_SERVICE_PHONE', '')
 CUSTOMER_SERVICE_EMAIL = os.getenv('CUSTOMER_SERVICE_EMAIL', '')
+
+# ==================== WEB登录配置 ====================
+# 管理员账号配置
+ADMIN_USERNAME = os.getenv('ADMIN_USERNAME', '')
+ADMIN_PASSWORD = os.getenv('ADMIN_PASSWORD', '')
+
+# Session配置
+SESSION_TIMEOUT = int(os.getenv('SESSION_TIMEOUT', '3600'))  # 1小时
+
+# 验证码配置
+CAPTCHA_LENGTH = int(os.getenv('CAPTCHA_LENGTH', '4'))
+CAPTCHA_TIMEOUT = int(os.getenv('CAPTCHA_TIMEOUT', '300'))  # 5分钟

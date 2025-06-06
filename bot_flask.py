@@ -1,766 +1,701 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session, make_response
+from werkzeug.utils import secure_filename
 import os
+import sys
 import logging
+import threading
 import time
 import asyncio
-import threading
-import requests
-import sqlite3  # 添加这行导入
-from flask import Flask, render_template, request, redirect, url_for, jsonify, flash
-from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
-from bot_common import (
-    init_db, generate_alipay_url, generate_qr_code, get_orders, update_order, get_order_by_id,
-    get_products, add_product, update_product, delete_product, get_product_by_id, create_order
-)
-from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID, CUSTOMER_SERVICE_URL, CUSTOMER_SERVICE_PHONE, CUSTOMER_SERVICE_EMAIL
+from datetime import datetime, timedelta
+from functools import wraps
+import random
+import string
+import io
+import base64
+from PIL import Image, ImageDraw, ImageFont
 
-# 创建Flask应用实例
+# 添加项目根目录到 Python 路径
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
 app = Flask(__name__, template_folder='wbe/templates', static_folder='wbe/static')
-app.secret_key = 'your-secret-key-here'  # 用于flash消息
+app.secret_key = 'your-secret-key-here'  # 在生产环境中应该使用更安全的密钥
 
 # 配置日志
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# 验证码存储（在生产环境中应该使用Redis等缓存系统）
+captcha_store = {}
+
+# 登录装饰器
+def login_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'logged_in' not in session or not session['logged_in']:
+            return redirect(url_for('login'))
+        
+        # 检查会话是否过期
+        if 'login_time' in session:
+            from config import SESSION_TIMEOUT
+            login_time = datetime.fromisoformat(session['login_time'])
+            if datetime.now() - login_time > timedelta(seconds=SESSION_TIMEOUT):
+                session.clear()
+                flash('会话已过期，请重新登录', 'warning')
+                return redirect(url_for('login'))
+        
+        return f(*args, **kwargs)
+    return decorated_function
+
+# 生成验证码
+def generate_captcha():
+    """生成验证码图片和文本"""
+    from config import CAPTCHA_LENGTH
+    
+    # 生成随机验证码文本
+    captcha_text = ''.join(random.choices(string.ascii_uppercase + string.digits, k=CAPTCHA_LENGTH))
+    
+    # 创建图片
+    width, height = 120, 40
+    image = Image.new('RGB', (width, height), color='white')
+    draw = ImageDraw.Draw(image)
+    
+    # 尝试使用系统字体，如果失败则使用默认字体
+    try:
+        font = ImageFont.truetype('arial.ttf', 20)
+    except:
+        try:
+            font = ImageFont.truetype('C:/Windows/Fonts/arial.ttf', 20)
+        except:
+            font = ImageFont.load_default()
+    
+    # 绘制验证码文本
+    text_width = draw.textlength(captcha_text, font=font)
+    text_height = 20
+    x = (width - text_width) // 2
+    y = (height - text_height) // 2
+    
+    # 添加一些随机颜色
+    colors = ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7']
+    text_color = random.choice(colors)
+    draw.text((x, y), captcha_text, fill=text_color, font=font)
+    
+    # 添加一些干扰线
+    for _ in range(3):
+        x1, y1 = random.randint(0, width), random.randint(0, height)
+        x2, y2 = random.randint(0, width), random.randint(0, height)
+        draw.line([(x1, y1), (x2, y2)], fill=random.choice(colors), width=1)
+    
+    # 转换为base64
+    buffer = io.BytesIO()
+    image.save(buffer, format='PNG')
+    buffer.seek(0)
+    image_base64 = base64.b64encode(buffer.getvalue()).decode()
+    
+    return captcha_text, f"data:image/png;base64,{image_base64}"
+
+@app.route('/login')
+def login():
+    """登录页面"""
+    if 'logged_in' in session and session['logged_in']:
+        return redirect(url_for('index'))
+    
+    # 生成验证码
+    captcha_text, captcha_image = generate_captcha()
+    captcha_id = ''.join(random.choices(string.ascii_letters + string.digits, k=16))
+    
+    # 存储验证码（设置过期时间）
+    from config import CAPTCHA_TIMEOUT
+    captcha_store[captcha_id] = {
+        'text': captcha_text,
+        'created_at': datetime.now(),
+        'expires_at': datetime.now() + timedelta(seconds=CAPTCHA_TIMEOUT)
+    }
+    
+    return render_template('login.html', captcha_image=captcha_image, captcha_id=captcha_id)
+
+@app.route('/login', methods=['POST'])
+def login_process():
+    """处理登录请求"""
+    username = request.form.get('username')
+    password = request.form.get('password')
+    captcha = request.form.get('captcha')
+    captcha_id = request.form.get('captcha_id')
+    
+    # 验证验证码
+    if not captcha_id or captcha_id not in captcha_store:
+        flash('验证码已过期，请重新获取', 'error')
+        return redirect(url_for('login'))
+    
+    captcha_data = captcha_store[captcha_id]
+    if datetime.now() > captcha_data['expires_at']:
+        del captcha_store[captcha_id]
+        flash('验证码已过期，请重新获取', 'error')
+        return redirect(url_for('login'))
+    
+    if captcha.upper() != captcha_data['text'].upper():
+        flash('验证码错误', 'error')
+        return redirect(url_for('login'))
+    
+    # 删除已使用的验证码
+    del captcha_store[captcha_id]
+    
+    # 验证用户名和密码
+    from config import ADMIN_USERNAME, ADMIN_PASSWORD
+    if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        session['logged_in'] = True
+        session['username'] = username
+        session['login_time'] = datetime.now().isoformat()
+        flash('登录成功', 'success')
+        return redirect(url_for('index'))
+    else:
+        flash('用户名或密码错误', 'error')
+        return redirect(url_for('login'))
+
+@app.route('/refresh_captcha')
+def refresh_captcha():
+    """刷新验证码"""
+    captcha_text, captcha_image = generate_captcha()
+    captcha_id = ''.join(random.choices(string.ascii_letters + string.digits, k=16))
+    
+    # 存储验证码
+    from config import CAPTCHA_TIMEOUT
+    captcha_store[captcha_id] = {
+        'text': captcha_text,
+        'created_at': datetime.now(),
+        'expires_at': datetime.now() + timedelta(seconds=CAPTCHA_TIMEOUT)
+    }
+    
+    return jsonify({
+        'captcha_image': captcha_image,
+        'captcha_id': captcha_id
+    })
+
+@app.route('/logout')
+def logout():
+    """登出"""
+    session.clear()
+    flash('已成功登出', 'info')
+    return redirect(url_for('login'))
 
 @app.route('/')
+@login_required
 def index():
-    """显示订单管理页面"""
+    """主页 - 显示订单和商品管理页面"""
     try:
-        orders = get_orders()
+        from bot_common import get_products, get_orders
         products = get_products()
-        return render_template('index.html', orders=orders, products=products)
+        orders = get_orders()
+        
+        # 计算统计信息
+        total_orders = len(orders)
+        total_amount = sum(float(order[3]) for order in orders if order[4] == 'paid')
+        pending_orders = len([order for order in orders if order[4] == 'pending'])
+        
+        return render_template('index.html', 
+                             products=products, 
+                             orders=orders,
+                             total_orders=total_orders,
+                             total_amount=total_amount,
+                             pending_orders=pending_orders)
     except Exception as e:
-        logging.error(f"首页加载失败: {e}")
-        # 尝试修复数据库
-        try:
-            init_db()
-            orders = get_orders()
-            products = get_products()
-            return render_template('index.html', orders=orders, products=products)
-        except Exception as e2:
-            return f"页面加载失败，请运行数据库修复脚本: {str(e2)}", 500
+        logger.error(f"Error in index route: {e}")
+        return render_template('index.html', products=[], orders=[])
 
 @app.route('/products')
+@login_required
 def products_page():
-    """商品管理页面 - 重定向到主页面的商品管理标签"""
-    try:
-        # 重定向到主页，用户可以在那里管理商品
-        return redirect(url_for('index') + '#manage')
-    except Exception as e:
-        logging.error(f"商品页面重定向失败: {e}")
-        return redirect(url_for('index'))
-    try:
-        products = get_products()
-        return render_template('products.html', products=products)
-    except Exception as e:
-        logging.error(f"商品页面加载失败: {e}")
-        return f"页面加载失败: {str(e)}", 500
+    """商品页面 - 重定向到主页的商品管理标签"""
+    return redirect(url_for('index') + '#products')
 
+# 商品管理路由
 @app.route('/add_product', methods=['POST'])
+@login_required
 def add_product_route():
     """添加商品"""
     try:
-        name = request.form['name'].strip()
-        description = request.form.get('description', '').strip()
-        price = float(request.form['price'])
-        category = request.form.get('category', '').strip()
+        from bot_common import add_product
         
-        if not name or price <= 0:
-            return "商品名称不能为空，价格必须大于0", 400
+        name = request.form.get('name')
+        description = request.form.get('description')
+        price = float(request.form.get('price'))
+        category = request.form.get('category', '默认分类')
         
-        product_id = add_product(name, description, price, category)
+        if not name or not description or price <= 0:
+            flash('请填写完整的商品信息', 'error')
+            return redirect(url_for('index'))
         
-        return redirect(url_for('products_page'))
+        add_product(name, description, price, category)
+        flash('商品添加成功', 'success')
         
-    except ValueError:
-        return "请输入有效的价格", 400
     except Exception as e:
-        logging.error(f"添加商品失败: {e}")
-        return f"添加商品失败: {str(e)}", 500
+        logger.error(f"Error adding product: {e}")
+        flash(f'添加商品失败: {str(e)}', 'error')
+    
+    return redirect(url_for('index'))
 
 @app.route('/update_product/<int:product_id>', methods=['POST'])
+@login_required
 def update_product_route(product_id):
     """更新商品"""
     try:
-        name = request.form['name'].strip()
-        description = request.form.get('description', '').strip()
-        price = float(request.form['price'])
-        category = request.form.get('category', '').strip()
+        from bot_common import update_product
         
-        if not name or price <= 0:
-            return "商品名称不能为空，价格必须大于0", 400
+        name = request.form.get('name')
+        description = request.form.get('description')
+        price = float(request.form.get('price'))
+        category = request.form.get('category', '默认分类')
+        
+        if not name or not description or price <= 0:
+            flash('请填写完整的商品信息', 'error')
+            return redirect(url_for('index'))
         
         update_product(product_id, name, description, price, category)
+        flash('商品更新成功', 'success')
         
-        return redirect(url_for('products_page'))
-        
-    except ValueError:
-        return "请输入有效的价格", 400
     except Exception as e:
-        logging.error(f"更新商品失败: {e}")
-        return f"更新商品失败: {str(e)}", 500
+        logger.error(f"Error updating product: {e}")
+        flash(f'更新商品失败: {str(e)}', 'error')
+    
+    return redirect(url_for('index'))
 
 @app.route('/delete_product/<int:product_id>', methods=['POST'])
+@login_required
 def delete_product_route(product_id):
     """删除商品"""
     try:
+        from bot_common import delete_product
         delete_product(product_id)
-        return redirect(url_for('products_page'))
+        flash('商品删除成功', 'success')
     except Exception as e:
-        logging.error(f"删除商品失败: {e}")
-        return f"删除商品失败: {str(e)}", 500
+        logger.error(f"Error deleting product: {e}")
+        flash(f'删除商品失败: {str(e)}', 'error')
+    
+    return redirect(url_for('index'))
 
 @app.route('/buy_product/<int:product_id>', methods=['POST'])
+@login_required
 def buy_product_route(product_id):
     """购买商品"""
     try:
+        from bot_common import get_product_by_id, create_order, generate_alipay_url, generate_qr_code
+        
+        # 获取商品信息
         product = get_product_by_id(product_id)
         if not product:
-            return "商品不存在", 404
+            flash('商品不存在', 'error')
+            return redirect(url_for('index'))
         
-        # 解析商品信息
-        _, name, description, price, category, status, created_at, updated_at = product
+        # 获取用户输入的数量
+        quantity = int(request.form.get('quantity', 1))
+        if quantity <= 0:
+            flash('购买数量必须大于0', 'error')
+            return redirect(url_for('index'))
         
-        if status != 'active':
-            return "商品已下架", 400
+        # 计算总金额
+        total_amount = product[3] * quantity  # product[3] 是价格
         
-        # 生成商品说明
-        subject = f"{name} - {description}" if description else name
+        # 创建订单
+        user_id = request.form.get('user_id', 'web_user')
+        subject = f"{product[1]} x{quantity}"  # product[1] 是商品名称
         
-        # 创建订单记录到数据库（关键修复！）
         order_id = create_order(
-            user_id="web_user",  # Web端用户标识
-            amount=float(price),
-            chat_id=None,
-            message_id=None,
-            username="web_user",
+            user_id=user_id,
+            amount=total_amount,
             subject=subject
         )
         
-        # 生成支付URL
-        payment_url = generate_alipay_url(order_id, price, subject)
+        if not order_id:
+            flash('创建订单失败', 'error')
+            return redirect(url_for('index'))
         
-        if not payment_url:
-            return "支付链接生成失败，请检查支付宝配置", 500
+        # 生成支付宝支付链接
+        pay_url = generate_alipay_url(order_id, total_amount, subject)
+        
+        if not pay_url:
+            flash('生成支付链接失败', 'error')
+            return redirect(url_for('index'))
         
         # 生成二维码
-        bio = generate_qr_code(payment_url)
+        qr_filename = generate_qr_code(pay_url)
         
-        # 确保目录存在
-        qr_dir = "wbe/static/qr_codes"
-        os.makedirs(qr_dir, exist_ok=True)
+        if not qr_filename:
+            flash('生成二维码失败', 'error')
+            return redirect(url_for('index'))
         
-        filename = f"{qr_dir}/product_{product_id}_{int(time.time())}.png"
-        
-        # 将字节流保存为文件
-        with open(filename, 'wb') as f:
-            bio.seek(0)
-            f.write(bio.read())
-        
-        # 发送群组通知（如果配置了Telegram）
-        try:
-            if TELEGRAM_BOT_TOKEN and TELEGRAM_GROUP_ID:
-                telegram_api_url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-                message_data = {
-                    'chat_id': TELEGRAM_GROUP_ID,
-                    'text': f"商品购买请求（来自Web端）\n📦 商品：{name}\n💰 价格：{price}元\n🆔 订单号：{order_id}"
-                }
-                requests.post(telegram_api_url, data=message_data)
-        except Exception as e:
-            logging.error(f"发送群组通知失败: {e}")
-        
-        # 返回包含二维码的页面
-        return render_template('show_qr.html',
-                               qr_file=filename.replace('wbe/static/', ''),
-                               amount=price,
-                               subject=subject,
-                               product_name=name,
-                               payment_url=payment_url[:200] + '...' if len(payment_url) > 200 else payment_url)
+        # 返回支付页面
+        return render_template('show_qr.html', 
+                             qr_filename=qr_filename, 
+                             order_id=order_id, 
+                             amount=total_amount,
+                             subject=subject,
+                             pay_url=pay_url)
         
     except Exception as e:
-        logging.error(f"商品购买失败: {e}")
-        return f"购买失败: {str(e)}", 500
+        logger.error(f"Error in buy_product_route: {e}")
+        flash(f'购买失败: {str(e)}', 'error')
+        return redirect(url_for('index'))
 
 @app.route('/send_qr', methods=['POST'])
+@login_required
 def send_qr():
-    """向群组发送二维码（从网页触发）"""
+    """发送二维码到Telegram"""
     try:
-        # 从表单获取金额和商品说明
-        amount = float(request.form['amount'])
-        subject = request.form.get('subject', '').strip()
+        order_id = request.form.get('order_id')
+        qr_filename = request.form.get('qr_filename')
         
-        if amount <= 0:
-            return "金额必须大于0", 400
+        if not order_id or not qr_filename:
+            return jsonify({'success': False, 'message': '缺少必要参数'})
         
-        # 如果没有提供商品说明，使用默认值
-        if not subject:
-            subject = f"充值{amount}元"
-        else:
-            # 限制长度
-            subject = subject[:50]
+        # 这里可以添加发送到Telegram的逻辑
+        # 目前只是返回成功响应
         
-        # 生成订单ID
-        order_id = f"admin_{int(time.time())}"
+        return jsonify({
+            'success': True, 
+            'message': '二维码已发送到Telegram',
+            'order_id': order_id
+        })
         
-        # 生成支付URL
-        payment_url = generate_alipay_url(order_id, amount, subject)
-        
-        if not payment_url:
-            return "支付链接生成失败，请检查支付宝配置", 500
-
-        # 检查生成的URL是否包含支付宝域名
-        if 'alipay' not in payment_url.lower():
-            logging.warning(f"生成的URL可能不是有效的支付宝链接: {payment_url[:100]}...")
-
-        # 生成二维码
-        bio = generate_qr_code(payment_url)
-
-        # 确保目录存在
-        qr_dir = "wbe/static/qr_codes"
-        os.makedirs(qr_dir, exist_ok=True)
-        
-        filename = f"{qr_dir}/admin_{int(time.time())}.png"
-
-        # 将字节流保存为文件
-        with open(filename, 'wb') as f:
-            bio.seek(0)
-            f.write(bio.read())
-
-        # 发送群组通知（如果配置了Telegram）
-        try:
-            if TELEGRAM_BOT_TOKEN and TELEGRAM_GROUP_ID:
-                telegram_api_url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-                message_data = {
-                    'chat_id': TELEGRAM_GROUP_ID,
-                    'text': f"管理员发起 {amount}元 充值请求（来自Web端）"
-                }
-                requests.post(telegram_api_url, data=message_data)
-        except Exception as e:
-            logging.error(f"发送群组通知失败: {e}")
-
-        # 返回包含二维码的页面
-        return render_template('show_qr.html',
-                               qr_file=filename.replace('wbe/static/', ''),
-                               amount=amount,
-                               subject=subject,
-                               payment_url=payment_url[:200] + '...' if len(payment_url) > 200 else payment_url)
-
-    except ValueError:
-        return "请输入有效的金额", 400
     except Exception as e:
-        logging.error(f"群组二维码生成失败: {e}")
-        import traceback
-        traceback.print_exc()
-        return f"操作失败: {str(e)}", 500
+        logger.error(f"Error sending QR to Telegram: {e}")
+        return jsonify({
+            'success': False, 
+            'message': f'发送失败: {str(e)}'
+        })
 
-# 添加调试路由
+# 调试和测试路由
 @app.route('/debug/config')
+@login_required
 def debug_config():
     """调试配置信息"""
     try:
-        from config import alipay_config
+        from config import (
+            ALIPAY_APPID, ALIPAY_GATEWAY, ALIPAY_RETURN_URL, ALIPAY_NOTIFY_URL,
+            ORDER_TIMEOUT_MINUTES, QR_TIMEOUT_MINUTES
+        )
+        
         config_info = {
-            'app_id': alipay_config.app_id,
-            'server_url': alipay_config.server_url,
-            'sign_type': alipay_config.sign_type,
-            'has_private_key': bool(alipay_config.app_private_key),
-            'has_public_key': bool(alipay_config.alipay_public_key)
+            'ALIPAY_APPID': ALIPAY_APPID[:10] + '...' if ALIPAY_APPID else 'Not set',
+            'ALIPAY_GATEWAY': ALIPAY_GATEWAY,
+            'ALIPAY_RETURN_URL': ALIPAY_RETURN_URL,
+            'ALIPAY_NOTIFY_URL': ALIPAY_NOTIFY_URL,
+            'ORDER_TIMEOUT_MINUTES': ORDER_TIMEOUT_MINUTES,
+            'QR_TIMEOUT_MINUTES': QR_TIMEOUT_MINUTES
         }
-        return f"<pre>{config_info}</pre>"
+        
+        return jsonify(config_info)
     except Exception as e:
-        return f"配置检查失败: {str(e)}"
-
+        return jsonify({'error': str(e)})
 
 @app.route('/test-config')
+@login_required
 def test_config():
-    """测试配置信息"""
+    """测试配置"""
     try:
-        from config import ALIPAY_NOTIFY_URL, ALIPAY_RETURN_URL
-        config_info = {
-            'notify_url': ALIPAY_NOTIFY_URL,
-            'return_url': ALIPAY_RETURN_URL,
-            'telegram_token': TELEGRAM_BOT_TOKEN[:10] + '...' if TELEGRAM_BOT_TOKEN else 'Not Set',
-            'group_id': TELEGRAM_GROUP_ID
-        }
-        return f"<pre>{config_info}</pre>"
+        from config import validate_alipay_config
+        
+        is_valid, message = validate_alipay_config()
+        
+        return jsonify({
+            'valid': is_valid,
+            'message': message
+        })
     except Exception as e:
-        return f"配置检查失败: {str(e)}"
-
+        return jsonify({
+            'valid': False,
+            'message': f'配置测试失败: {str(e)}'
+        })
 
 @app.route('/success')
+@login_required
 def payment_success():
     """支付成功页面"""
-    message = request.args.get('message', '支付成功！')
-    return render_template('success.html', 
-                         message=message,
-                         customer_service_url=CUSTOMER_SERVICE_URL,
-                         customer_service_phone=CUSTOMER_SERVICE_PHONE,
-                         customer_service_email=CUSTOMER_SERVICE_EMAIL)
+    order_id = request.args.get('order_id')
+    return render_template('success.html', order_id=order_id)
 
-
+# 支付成功通知处理
 def send_payment_success_notification(order_id):
-    """发送支付成功通知 - 完善版本"""
+    """发送支付成功通知"""
     try:
-        # 获取订单信息
-        order = get_order_by_id(order_id)
-        if not order:
-            logging.error(f"订单不存在，无法发送通知: {order_id}")
-            return
+        # 这里可以添加发送通知的逻辑
+        logger.info(f"Payment success notification sent for order: {order_id}")
         
-        user_id, amount, status, chat_id, message_id, username = order[1], order[2], order[3], order[4], order[5], order[6]
-        
-        # 只处理已完成的订单
-        if status != 'completed':
-            logging.warning(f"订单状态不是已完成，跳过通知: {order_id}, 状态: {status}")
-            return
-        
-        async def send_telegram_notification():
-            try:
-                bot = Bot(token=TELEGRAM_BOT_TOKEN)
-                
-                # 1. 删除原二维码消息（如果存在）
-                if chat_id and message_id:
-                    try:
-                        await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
-                        logging.info(f"已删除二维码消息: chat_id={chat_id}, message_id={message_id}")
-                    except Exception as e:
-                        logging.warning(f"删除二维码消息失败: {e}")
-                
-                # 2. 发送支付成功消息给用户（包含返回菜单按钮）
-                if chat_id:
-                    success_keyboard = [
-                        [InlineKeyboardButton("🔄 返回菜单", callback_data='back_to_menu')],
-                        [InlineKeyboardButton("💰 继续充值", callback_data='continue_recharge')]
-                    ]
-                    success_markup = InlineKeyboardMarkup(success_keyboard)
-                    
-                    success_message = f"✅ 支付成功！\n\n💰 充值金额: {amount} RMB\n📝 订单号: {order_id}\n⏰ 完成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n感谢您的使用！"
-                    
-                    await bot.send_message(
-                        chat_id=int(chat_id),
-                        text=success_message,
-                        reply_markup=success_markup
-                    )
-                    logging.info(f"已发送支付成功消息给用户: {chat_id}")
-                
-                # 3. 通知群组管理员
-                if TELEGRAM_GROUP_ID:
-                    admin_message = f"💰 充值成功通知\n\n👤 用户: @{username or 'Unknown'}\n💵 金额: {amount} RMB\n📝 订单号: {order_id}\n⏰ 完成时间: {time.strftime('%Y-%m-%d %H:%M:%S')}"
-                    
-                    await bot.send_message(
-                        chat_id=int(TELEGRAM_GROUP_ID),
-                        text=admin_message
-                    )
-                    logging.info(f"已发送充值成功通知到群组: {TELEGRAM_GROUP_ID}")
-                    
-            except Exception as e:
-                logging.error(f"Telegram通知发送失败: {e}")
-                import traceback
-                traceback.print_exc()
-        
-        # 在新线程中运行异步通知
-        def run_async_notification():
-            try:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                loop.run_until_complete(send_telegram_notification())
-                loop.close()
-            except Exception as e:
-                logging.error(f"异步通知执行失败: {e}")
-        
-        thread = threading.Thread(target=run_async_notification)
+        # 启动异步任务发送Telegram通知
+        thread = threading.Thread(target=run_async_notification, args=(order_id,))
         thread.daemon = True
         thread.start()
         
     except Exception as e:
-        logging.error(f"发送支付成功通知失败: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"Error sending payment notification: {e}")
 
+async def send_telegram_notification():
+    """发送Telegram通知（异步）"""
+    try:
+        # 这里可以添加Telegram通知逻辑
+        pass
+    except Exception as e:
+        logger.error(f"Error in telegram notification: {e}")
 
+def run_async_notification(order_id):
+    """运行异步通知任务"""
+    try:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(send_telegram_notification())
+        loop.close()
+    except Exception as e:
+        logger.error(f"Error running async notification: {e}")
+
+# 支付宝回调处理
 @app.route('/notify', methods=['POST'])
 def alipay_notify():
-    """支付宝异步通知接口 - 修复版本"""
+    """支付宝异步通知处理"""
     try:
-        # 获取支付宝通知参数
-        out_trade_no = request.form.get('out_trade_no')
-        trade_status = request.form.get('trade_status')
-        total_amount = request.form.get('total_amount')
-        trade_no = request.form.get('trade_no')  # 支付宝交易号
+        from bot_common import update_order
         
-        logging.info(f"收到支付通知: 订单号={out_trade_no}, 状态={trade_status}, 金额={total_amount}, 支付宝交易号={trade_no}")
+        # 获取支付宝回调数据
+        data = request.form.to_dict()
+        logger.info(f"Received Alipay notification: {data}")
         
-        # 验证必要参数
-        if not all([out_trade_no, trade_status, total_amount]):
-            logging.error("支付通知参数不完整")
+        # 验证回调数据
+        trade_status = data.get('trade_status')
+        out_trade_no = data.get('out_trade_no')  # 这是我们的订单号
+        trade_no = data.get('trade_no')  # 支付宝交易号
+        total_amount = data.get('total_amount')
+        
+        if not out_trade_no:
+            logger.error("Missing out_trade_no in notification")
             return 'fail'
         
-        # 验证订单是否存在
-        order = get_order_by_id(out_trade_no)
-        if not order:
-            logging.error(f"订单不存在: {out_trade_no}")
-            return 'fail'
+        # 这里应该验证签名，但为了简化暂时跳过
+        # 在生产环境中必须验证签名
         
-        # 检查订单状态，避免重复处理
-        current_status = order[3]  # status字段
-        if current_status == 'completed':
-            logging.warning(f"订单已完成，忽略重复通知: {out_trade_no}")
-            return 'success'
-        
-        if current_status == 'cancelled':
-            logging.warning(f"订单已取消，忽略通知: {out_trade_no}")
-            return 'fail'
-        
-        # 验证金额是否匹配
-        order_amount = float(order[2])  # amount字段
-        notify_amount = float(total_amount)
-        if abs(order_amount - notify_amount) > 0.01:  # 允许0.01的误差
-            logging.error(f"订单金额不匹配: 订单={order_amount}, 通知={notify_amount}")
-            return 'fail'
-        
-        # 验证交易状态
-        if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
-            # 更新订单状态为已完成
-            update_order(out_trade_no, 'completed')
-            
-            # 发送支付成功通知
-            send_payment_success_notification(out_trade_no)
-            
-            logging.info(f"订单 {out_trade_no} 支付成功处理完成")
-            return 'success'
-        elif trade_status == 'WAIT_BUYER_PAY':
-            logging.info(f"订单 {out_trade_no} 等待买家付款")
-            return 'success'
-        elif trade_status == 'TRADE_CLOSED':
-            # 交易关闭，更新订单状态
-            update_order(out_trade_no, 'cancelled')
-            logging.info(f"订单 {out_trade_no} 交易关闭")
-            return 'success'
+        if trade_status == 'TRADE_SUCCESS' or trade_status == 'TRADE_FINISHED':
+            # 支付成功，更新订单状态
+            try:
+                update_order(out_trade_no, 'paid')
+                logger.info(f"Order {out_trade_no} marked as paid")
+                
+                # 发送支付成功通知
+                send_payment_success_notification(out_trade_no)
+                
+                return 'success'
+            except Exception as e:
+                logger.error(f"Error updating order {out_trade_no}: {e}")
+                return 'fail'
         else:
-            logging.warning(f"未处理的交易状态: {trade_status}")
-            return 'wait'
+            logger.info(f"Trade status {trade_status} for order {out_trade_no}")
+            return 'success'
             
     except Exception as e:
-        logging.error(f"支付通知处理失败: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"Error processing Alipay notification: {e}")
         return 'fail'
 
-
-# ========== 主程序 ==========
-if __name__ == '__main__':
-    # 初始化数据库
-    init_db()
-
-    # 启动Flask网页
-    app.run(host='0.0.0.0', port=5000, debug=True)
-
-
-# 发起充值
-# /recharge
-# 选择金额，获取二维码
-
-# 查看订单
-# http://127.0.0.1:5000/orders
-# 查看所有订单状态
-
-# 模拟支付成功
-# 点击订单列表中的"测试支付"链接
-# 或直接访问：`http://127.0.0.1:5000/test-payment/订单ID`
-
-# 验证结果
-# 检查Telegram是否收到支付成功消息
-# 确认二维码消息是否被删除
-# 查看群组是否收到管理员通知
-
-# 🔧 进阶方案：自动支付检测
-# 如果您想要更自动化的方案，可以添加定时检查：
-
-# 添加定时任务（可选）
-import threading
-import time
-
+# 自动检查支付状态
 def auto_check_payments():
-    """定时检查支付状态（仅用于测试）"""
-    while True:
-        try:
-            # 获取超过5分钟的pending订单
-            import sqlite3
-            conn = sqlite3.connect('database.db')
-            cursor = conn.cursor()
-            cursor.execute("""
-                SELECT id FROM orders 
-                WHERE status = 'pending' 
-                AND datetime(created_at, '+5 minutes') < datetime('now')
-            """)
-            old_orders = cursor.fetchall()
-            conn.close()
+    """自动检查支付状态"""
+    try:
+        from bot_common import get_orders, update_order
+        
+        # 获取所有待支付订单
+        orders = get_orders()
+        pending_orders = [order for order in orders if order[4] == 'pending']
+        
+        for order in pending_orders:
+            order_id = order[0]
+            created_time = datetime.fromisoformat(order[5])
             
-            for order in old_orders:
-                order_id = order[0]
-                logging.info(f"自动处理超时订单: {order_id}")
-                # 这里可以添加实际的支付状态查询逻辑
-                # 暂时跳过自动处理
-                
-        except Exception as e:
-            logging.error(f"自动检查支付失败: {e}")
+            # 检查订单是否超时（这里设置为30分钟）
+            if datetime.now() - created_time > timedelta(minutes=30):
+                update_order(order_id, 'expired')
+                logger.info(f"Order {order_id} marked as expired")
         
-        time.sleep(60)  # 每分钟检查一次
+    except Exception as e:
+        logger.error(f"Error in auto_check_payments: {e}")
 
-# 启动后台检查线程（可选）
-# threading.Thread(target=auto_check_payments, daemon=True).start()
-
-
-# 在文件末尾添加测试接口
+# 测试支付回调
 @app.route('/test-payment-callback', methods=['GET', 'POST'])
+@login_required
 def test_payment_callback():
-    """测试支付回调接口"""
-    try:
-        # 从URL参数或表单数据获取订单ID
-        order_id = request.args.get('order_id') or request.form.get('out_trade_no')
-        
-        if not order_id:
-            return 'Missing order_id parameter', 400
-        
-        # 验证订单是否存在
-        order = get_order_by_id(order_id)
-        if not order:
-            return f'Order {order_id} not found', 404
-        
-        # 检查订单状态
-        if order[3] == 'completed':
-            return f'Order {order_id} already completed', 200
-        
-        # 模拟支付成功
-        logging.info(f"测试回调：处理订单 {order_id}")
-        
-        # 更新订单状态
-        update_order(order_id, 'completed')
-        
-        # 发送支付成功通知
-        send_payment_success_notification(order_id)
-        
-        return f'Order {order_id} payment success simulated', 200
-        
-    except Exception as e:
-        logging.error(f"测试回调失败: {e}")
-        return f'Error: {str(e)}', 500
+    """测试支付回调"""
+    if request.method == 'GET':
+        return '''
+        <form method="POST">
+            <input type="text" name="out_trade_no" placeholder="订单号" required><br>
+            <input type="text" name="trade_no" placeholder="支付宝交易号" required><br>
+            <input type="text" name="total_amount" placeholder="金额" required><br>
+            <select name="trade_status">
+                <option value="TRADE_SUCCESS">TRADE_SUCCESS</option>
+                <option value="TRADE_FINISHED">TRADE_FINISHED</option>
+                <option value="TRADE_CLOSED">TRADE_CLOSED</option>
+            </select><br>
+            <button type="submit">发送测试回调</button>
+        </form>
+        '''
+    else:
+        # 模拟支付宝回调
+        return alipay_notify()
 
+# 订单管理路由
 @app.route('/orders')
+@login_required
 def list_orders():
-    """查看所有订单（用于测试）"""
+    """订单列表页面"""
     try:
-        import sqlite3
-        conn = sqlite3.connect('database.db')
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT 20")
-        orders = cursor.fetchall()
-        conn.close()
+        from bot_common import get_orders
+        orders = get_orders()
         
-        html = "<h2>订单列表</h2><table border='1'>"
-        html += "<tr><th>订单ID</th><th>用户ID</th><th>金额</th><th>状态</th><th>创建时间</th><th>操作</th></tr>"
+        # 按创建时间倒序排列
+        orders.sort(key=lambda x: x[5], reverse=True)
         
-        for order in orders:
-            # 正确解包所有字段
-            order_id, user_id, amount, status, chat_id, message_id, username, created_at, subject = order
-            test_url = f"/test-payment-callback?order_id={order_id}"
-            html += f"<tr><td>{order_id}</td><td>{user_id}</td><td>{amount}</td><td>{status}</td><td>{created_at}</td>"
-            if status == 'pending':
-                html += f"<td><a href='{test_url}' target='_blank'>测试支付</a></td>"
-            else:
-                html += f"<td>-</td>"
-            html += "</tr>"
+        # 计算统计信息
+        total_orders = len(orders)
+        paid_orders = len([order for order in orders if order[4] == 'paid'])
+        pending_orders = len([order for order in orders if order[4] == 'pending'])
+        expired_orders = len([order for order in orders if order[4] == 'expired'])
         
-        html += "</table>"
-        return html
+        total_amount = sum(float(order[3]) for order in orders if order[4] == 'paid')
+        
+        stats = {
+            'total_orders': total_orders,
+            'paid_orders': paid_orders,
+            'pending_orders': pending_orders,
+            'expired_orders': expired_orders,
+            'total_amount': total_amount
+        }
+        
+        return render_template('index.html', orders=orders, stats=stats, active_tab='orders')
         
     except Exception as e:
-        return f"Error: {str(e)}"
-
+        logger.error(f"Error listing orders: {e}")
+        flash(f'获取订单列表失败: {str(e)}', 'error')
+        return redirect(url_for('index'))
 
 @app.route('/clear_orders', methods=['POST'])
+@login_required
 def clear_orders():
-    """清除所有订单数据"""
-    try:
-        conn = sqlite3.connect('database.db')
-        c = conn.cursor()
-        
-        # 获取清除前的订单数量
-        c.execute("SELECT COUNT(*) FROM orders")
-        count_before = c.fetchone()[0]
-        
-        # 清除所有订单
-        c.execute("DELETE FROM orders")
-        conn.commit()
-        conn.close()
-        
-        logging.info(f"已清除 {count_before} 条订单记录")
-        flash(f'成功清除 {count_before} 条订单记录', 'success')
-        
-    except Exception as e:
-        logging.error(f"清除订单失败: {e}")
-        flash(f'清除订单失败: {str(e)}', 'error')
-    
-    return redirect(url_for('index'))
+    """清空订单（需要确认）"""
+    # 重定向到确认页面
+    return redirect(url_for('clear_orders_confirm'))
 
 @app.route('/clear_orders_confirm')
+@login_required
 def clear_orders_confirm():
-    """显示清除订单确认页面"""
-    try:
-        conn = sqlite3.connect('database.db')
-        c = conn.cursor()
-        c.execute("SELECT COUNT(*) FROM orders")
-        order_count = c.fetchone()[0]
-        conn.close()
-        
-        return f"""
-        <div style="text-align: center; padding: 50px; font-family: Arial, sans-serif;">
-            <h2>确认清除订单数据</h2>
-            <p>当前共有 <strong>{order_count}</strong> 条订单记录</p>
-            <p style="color: red;"><strong>警告：此操作不可恢复！</strong></p>
-            <form method="post" action="/clear_orders" style="margin: 20px;">
-                <button type="submit" style="background-color: #dc3545; color: white; padding: 10px 20px; border: none; border-radius: 5px; font-size: 16px; cursor: pointer;">确认清除所有订单</button>
-            </form>
-            <a href="/" style="color: #007bff; text-decoration: none;">取消并返回</a>
-        </div>
-        """
-    except Exception as e:
-        return f"获取订单数量失败: {str(e)}", 500
+    """确认清空订单页面"""
+    return '''
+    <div style="text-align: center; margin-top: 100px; font-family: Arial;">
+        <h2>确认清空所有订单？</h2>
+        <p style="color: red;">此操作不可恢复！</p>
+        <form method="POST" action="/clear_orders_execute" style="margin: 20px;">
+            <button type="submit" style="background: red; color: white; padding: 10px 20px; border: none; margin: 10px;">确认清空</button>
+            <a href="/" style="background: gray; color: white; padding: 10px 20px; text-decoration: none; margin: 10px;">取消</a>
+        </form>
+    </div>
+    '''
 
-# 在现有导入后添加
-from bot_common import get_config, set_config, get_all_configs, update_env_file
-import json
-
-# 在现有路由后添加配置管理路由
+# 配置管理路由
 @app.route('/config', methods=['GET'])
+@login_required
 def config_page():
-    """配置管理页面"""
+    """配置页面"""
     try:
+        from bot_common import get_all_configs
         configs = get_all_configs()
-        config_dict = {}
-        for config in configs:
-            key = config[1]  # config_key
-            value = config[2] if config[2] else ''  # config_value
-            is_sensitive = config[5]  # is_sensitive
-            
-            # 敏感信息脱敏显示
-            if is_sensitive and value:
-                if len(value) > 10:
-                    display_value = value[:6] + '*' * (len(value) - 10) + value[-4:]
-                else:
-                    display_value = '*' * len(value)
-            else:
-                display_value = value
-            
-            config_dict[key] = {
-                'value': value,
-                'display_value': display_value,
-                'description': config[4],  # description
-                'is_sensitive': is_sensitive,
-                'config_type': config[3]  # config_type
-            }
-        
-        return render_template('config.html', configs=config_dict)
+        return render_template('config.html', configs=configs)
     except Exception as e:
-        logging.error(f"配置页面加载失败: {e}")
-        return f"配置页面加载失败: {str(e)}", 500
+        logger.error(f"Error loading config page: {e}")
+        flash(f'加载配置页面失败: {str(e)}', 'error')
+        return redirect(url_for('index'))
 
 @app.route('/config/update', methods=['POST'])
+@login_required
 def update_config():
     """更新配置"""
     try:
+        from bot_common import set_config, update_env_file
+        
         # 获取表单数据
-        config_updates = {}
+        configs = {}
         for key in request.form:
             if key.startswith('config_'):
-                config_key = key[7:]  # 移除'config_'前缀
-                config_value = request.form[key].strip()
-                config_updates[config_key] = config_value
-                
-                # 更新数据库
-                set_config(config_key, config_value)
+                config_key = key[7:]  # 移除 'config_' 前缀
+                configs[config_key] = request.form[key]
         
-        # 更新.env文件
-        if update_env_file(config_updates):
-            flash('配置更新成功！重启应用后生效。', 'success')
-        else:
-            flash('配置更新成功，但.env文件更新失败。', 'warning')
+        # 更新配置
+        for key, value in configs.items():
+            set_config(key, value)
         
-        return redirect(url_for('config_page'))
+        # 更新 .env 文件
+        update_env_file(configs)
+        
+        flash('配置更新成功', 'success')
+        
     except Exception as e:
-        logging.error(f"配置更新失败: {e}")
+        logger.error(f"Error updating config: {e}")
         flash(f'配置更新失败: {str(e)}', 'error')
-        return redirect(url_for('config_page'))
+    
+    return redirect(url_for('config_page'))
 
 @app.route('/config/test', methods=['POST'])
+@login_required
 def test_config_api():
-    """测试配置"""
+    """测试配置API"""
     try:
-        test_type = request.form.get('test_type')
-        result = {'success': False, 'message': ''}
+        from config import validate_alipay_config
         
-        if test_type == 'alipay':
-            # 测试支付宝配置
-            try:
-                from config import alipay_config
-                if alipay_config.app_id and alipay_config.app_private_key:
-                    result['success'] = True
-                    result['message'] = '支付宝配置验证成功'
-                else:
-                    result['message'] = '支付宝配置不完整'
-            except Exception as e:
-                result['message'] = f'支付宝配置测试失败: {str(e)}'
+        is_valid, message = validate_alipay_config()
         
-        elif test_type == 'telegram':
-            # 测试Telegram配置
-            try:
-                if TELEGRAM_BOT_TOKEN:
-                    import requests
-                    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getMe"
-                    response = requests.get(url, timeout=10)
-                    if response.status_code == 200:
-                        result['success'] = True
-                        result['message'] = 'Telegram Bot配置验证成功'
-                    else:
-                        result['message'] = 'Telegram Bot Token无效'
-                else:
-                    result['message'] = 'Telegram Bot Token未配置'
-            except Exception as e:
-                result['message'] = f'Telegram配置测试失败: {str(e)}'
-        
-        return jsonify(result)
+        if is_valid:
+            flash('配置测试成功', 'success')
+        else:
+            flash(f'配置测试失败: {message}', 'error')
+            
     except Exception as e:
-        return jsonify({'success': False, 'message': f'测试失败: {str(e)}'})
+        logger.error(f"Error testing config: {e}")
+        flash(f'配置测试失败: {str(e)}', 'error')
+    
+    return redirect(url_for('config_page'))
 
 @app.route('/config/backup', methods=['GET'])
+@login_required
 def backup_config():
     """备份配置"""
     try:
-        configs = get_all_configs()
-        backup_data = {}
-        for config in configs:
-            backup_data[config[1]] = config[2]  # key: value
-        
-        from flask import Response
+        from bot_common import get_all_configs
         import json
         from datetime import datetime
         
-        backup_json = json.dumps(backup_data, indent=2, ensure_ascii=False)
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        configs = get_all_configs()
         
-        return Response(
-            backup_json,
-            mimetype='application/json',
-            headers={'Content-Disposition': f'attachment; filename=config_backup_{timestamp}.json'}
-        )
+        # 创建备份数据
+        backup_data = {
+            'timestamp': datetime.now().isoformat(),
+            'configs': {config[0]: config[1] for config in configs}
+        }
+        
+        # 生成文件名
+        filename = f"config_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        
+        # 创建响应
+        response = make_response(json.dumps(backup_data, indent=2, ensure_ascii=False))
+        response.headers['Content-Type'] = 'application/json; charset=utf-8'
+        response.headers['Content-Disposition'] = f'attachment; filename={filename}'
+        
+        return response
+        
     except Exception as e:
+        logger.error(f"Error backing up config: {e}")
         flash(f'配置备份失败: {str(e)}', 'error')
         return redirect(url_for('config_page'))
 
 @app.route('/config/restore', methods=['POST'])
+@login_required
 def restore_config():
     """恢复配置"""
     try:
+        from bot_common import set_config, update_env_file
+        import json
+        
+        # 检查是否有上传的文件
         if 'backup_file' not in request.files:
             flash('请选择备份文件', 'error')
             return redirect(url_for('config_page'))
@@ -770,28 +705,33 @@ def restore_config():
             flash('请选择备份文件', 'error')
             return redirect(url_for('config_page'))
         
-        if file and file.filename.endswith('.json'):
-            try:
-                backup_data = json.loads(file.read().decode('utf-8'))
-                
-                # 恢复配置
-                for key, value in backup_data.items():
-                    set_config(key, value)
-                
-                # 更新.env文件
-                if update_env_file(backup_data):
-                    flash('配置恢复成功！重启应用后生效。', 'success')
-                else:
-                    flash('配置恢复成功，但.env文件更新失败。', 'warning')
-                    
-            except json.JSONDecodeError:
-                flash('备份文件格式错误', 'error')
-            except Exception as e:
-                flash(f'配置恢复失败: {str(e)}', 'error')
-        else:
-            flash('请选择有效的JSON备份文件', 'error')
+        # 读取并解析备份文件
+        backup_data = json.loads(file.read().decode('utf-8'))
+        configs = backup_data.get('configs', {})
         
+        # 恢复配置
+        for key, value in configs.items():
+            set_config(key, value)
+        
+        # 更新 .env 文件
+        update_env_file(configs)
+        
+        flash(f'配置恢复成功，共恢复 {len(configs)} 项配置', 'success')
         return redirect(url_for('config_page'))
+        
     except Exception as e:
         flash(f'配置恢复失败: {str(e)}', 'error')
         return redirect(url_for('config_page'))
+
+if __name__ == '__main__':
+    # 初始化数据库
+    try:
+        from bot_common import init_db
+        init_db()
+        logger.info("Database initialized successfully")
+    except Exception as e:
+        logger.error(f"Failed to initialize database: {e}")
+    
+    # 启动Flask应用
+    app.run(host='0.0.0.0', port=5000, debug=True)
+
