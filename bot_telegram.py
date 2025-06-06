@@ -54,15 +54,11 @@ async def recharge(update: Update, context: CallbackContext):
                     callback_data = f"product_{product_id}"
                     row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
             keyboard.append(row)
-        
-        # 添加分隔线
-        keyboard.append([InlineKeyboardButton("💰 === 自定义充值 === 💰", callback_data='custom_header')])
+
     
     # 添加固定金额充值按钮
     keyboard.extend([
-        [InlineKeyboardButton("💰 10 RMB", callback_data='10')],
-        [InlineKeyboardButton("💰 20 RMB", callback_data='20')],
-        [InlineKeyboardButton("💰 50 RMB", callback_data='50')],
+
         [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
     ])
     
@@ -121,13 +117,8 @@ async def button_click(update: Update, context: CallbackContext):
                         callback_data = f"product_{product_id}"
                         row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
                 keyboard.append(row)
-            
-            keyboard.append([InlineKeyboardButton("💰 === 自定义充值 === 💰", callback_data='custom_header')])
         
         keyboard.extend([
-            # [InlineKeyboardButton("💰 10 RMB", callback_data='10')],
-            # [InlineKeyboardButton("💰 20 RMB", callback_data='20')],
-            # [InlineKeyboardButton("💰 50 RMB", callback_data='50')],
             [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
         ])
         
