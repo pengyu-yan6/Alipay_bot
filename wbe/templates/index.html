@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>充值管理系统</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <style>
+        body { padding: 20px; }
+        .qr-image { max-width: 300px; margin: 20px auto; display: block; }
+        .product-card { transition: transform 0.2s; }
+        .product-card:hover { transform: translateY(-2px); }
+        .nav-tabs .nav-link.active { background-color: #0d6efd; color: white; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="my-4"><i class="bi bi-shop"></i> 充值管理系统</h1>
+
+        <!-- 导航标签 -->
+        <ul class="nav nav-tabs mb-4" id="mainTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="products-tab" data-bs-toggle="tab" data-bs-target="#products" type="button" role="tab">
+                    <i class="bi bi-bag-check"></i> 商品购买
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="custom-tab" data-bs-toggle="tab" data-bs-target="#custom" type="button" role="tab">
+                    <i class="bi bi-credit-card"></i> 自定义充值
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="manage-tab" data-bs-toggle="tab" data-bs-target="#manage" type="button" role="tab">
+                    <i class="bi bi-gear"></i> 商品管理
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab">
+                    <i class="bi bi-list-ul"></i> 订单记录
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="mainTabsContent">
+            <!-- 商品购买标签页 -->
+            <div class="tab-pane fade show active" id="products" role="tabpanel">
+                <div class="row">
+                    {% for product in products %}
+                    <div class="col-md-4 mb-4">
+                        <div class="card product-card h-100">
+                            <div class="card-body">
+                                <h5 class="card-title">
+                                    <i class="bi bi-box"></i> {{ product[1] }}
+                                </h5>
+                                <p class="card-text text-muted">{{ product[2] or '暂无描述' }}</p>
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <span class="badge bg-secondary">{{ product[4] or '默认分类' }}</span>
+                                    <h4 class="text-primary mb-0">¥{{ "%.2f"|format(product[3]) }}</h4>
+                                </div>
+                            </div>
+                            <div class="card-footer">
+                                <form action="/buy_product/{{ product[0] }}" method="post" class="d-grid">
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="bi bi-cart-plus"></i> 立即购买
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                    
+                    {% if not products %}
+                    <div class="col-12">
+                        <div class="alert alert-info text-center">
+                            <i class="bi bi-info-circle"></i> 暂无商品，请先添加商品。
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- 自定义充值标签页 -->
+            <div class="tab-pane fade" id="custom" role="tabpanel">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="bi bi-credit-card"></i> 自定义充值
+                    </div>
+                    <div class="card-body">
+                        <form action="/send_qr" method="post">
+                            <div class="mb-3">
+                                <label for="amount" class="form-label">充值金额:</label>
+                                <input type="number" class="form-control" id="amount" name="amount" min="0.01" step="0.01" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="subject" class="form-label">商品说明:</label>
+                                <input type="text" class="form-control" id="subject" name="subject" placeholder="例如：会员充值、VIP服务等" maxlength="50">
+                                <div class="form-text">可选，最多50个字符。留空将使用默认说明。</div>
+                            </div>
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-qr-code"></i> 生成充值码
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 商品管理标签页 -->
+            <div class="tab-pane fade" id="manage" role="tabpanel">
+                <!-- 添加商品表单 -->
+                <div class="card mb-4">
+                    <div class="card-header">
+                        <i class="bi bi-plus-circle"></i> 添加新商品
+                    </div>
+                    <div class="card-body">
+                        <form action="/add_product" method="post">
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="mb-3">
+                                        <label for="product_name" class="form-label">商品名称:</label>
+                                        <input type="text" class="form-control" id="product_name" name="name" required>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="mb-3">
+                                        <label for="product_price" class="form-label">价格:</label>
+                                        <input type="number" class="form-control" id="product_price" name="price" min="0.01" step="0.01" required>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="mb-3">
+                                        <label for="product_category" class="form-label">分类:</label>
+                                        <input type="text" class="form-control" id="product_category" name="category" placeholder="例如：会员服务、游戏道具">
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="mb-3">
+                                        <label for="product_description" class="form-label">描述:</label>
+                                        <input type="text" class="form-control" id="product_description" name="description" placeholder="商品详细描述">
+                                    </div>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-success">
+                                <i class="bi bi-plus"></i> 添加商品
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- 商品列表 -->
+                <div class="card">
+                    <div class="card-header">
+                        <i class="bi bi-list"></i> 商品列表
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>商品名称</th>
+                                        <th>描述</th>
+                                        <th>价格</th>
+                                        <th>分类</th>
+                                        <th>创建时间</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for product in products %}
+                                    <tr>
+                                        <td>{{ product[0] }}</td>
+                                        <td>{{ product[1] }}</td>
+                                        <td>{{ product[2] or '-' }}</td>
+                                        <td>¥{{ "%.2f"|format(product[3]) }}</td>
+                                        <td>{{ product[4] or '-' }}</td>
+                                        <td>{{ product[6] }}</td>
+                                        <td>
+                                            <button class="btn btn-sm btn-outline-primary" onclick="editProduct({{ product[0] }}, '{{ product[1] }}', '{{ product[2] or '' }}', {{ product[3] }}, '{{ product[4] or '' }}')"
+                                                data-bs-toggle="modal" data-bs-target="#editModal">
+                                                <i class="bi bi-pencil"></i>
+                                            </button>
+                                            <form action="/delete_product/{{ product[0] }}" method="post" class="d-inline" 
+                                                  onsubmit="return confirm('确定要删除这个商品吗？')">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger">
+                                                    <i class="bi bi-trash"></i>
+                                                </button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 订单记录标签页 -->
+            <div class="tab-pane fade" id="orders" role="tabpanel">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="bi bi-list-ul"></i> 订单记录
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-striped">
+                                <thead>
+                                    <tr>
+                                        <th>订单ID</th>
+                                        <th>用户ID</th>
+                                        <th>金额</th>
+                                        <th>商品说明</th>
+                                        <th>状态</th>
+                                        <th>创建时间</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for order in orders %}
+                                    <tr>
+                                        <td>{{ order[0] }}</td>
+                                        <td>{{ order[1] }}</td>
+                                        <td>¥{{ "%.2f"|format(order[2]) }}</td>
+                                        <td>{{ order[8] if order|length > 8 else '-' }}</td>
+                                        <td>
+                                            {% if order[3] == 'completed' %}
+                                            <span class="badge bg-success">已完成</span>
+                                            {% elif order[3] == 'pending' %}
+                                            <span class="badge bg-warning">待支付</span>
+                                            {% else %}
+                                            <span class="badge bg-secondary">{{ order[3] }}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>{{ order[7] if order|length > 7 else order[4] }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 编辑商品模态框 -->
+    <div class="modal fade" id="editModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">编辑商品</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="editForm" method="post">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="edit_name" class="form-label">商品名称:</label>
+                            <input type="text" class="form-control" id="edit_name" name="name" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="edit_price" class="form-label">价格:</label>
+                            <input type="number" class="form-control" id="edit_price" name="price" min="0.01" step="0.01" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="edit_category" class="form-label">分类:</label>
+                            <input type="text" class="form-control" id="edit_category" name="category">
+                        </div>
+                        <div class="mb-3">
+                            <label for="edit_description" class="form-label">描述:</label>
+                            <input type="text" class="form-control" id="edit_description" name="description">
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="btn btn-primary">保存更改</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function editProduct(id, name, description, price, category) {
+            document.getElementById('editForm').action = '/update_product/' + id;
+            document.getElementById('edit_name').value = name;
+            document.getElementById('edit_description').value = description;
+            document.getElementById('edit_price').value = price;
+            document.getElementById('edit_category').value = category;
+        }
+    </script>
+</body>
+</html>
