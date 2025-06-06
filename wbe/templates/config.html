@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>系统配置管理</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <style>
+        body { padding: 20px; }
+        .config-section { margin-bottom: 30px; }
+        .sensitive-input { background-color: #f8f9fa; }
+        .test-result { margin-top: 10px; }
+        .config-description { font-size: 0.875em; color: #6c757d; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1><i class="bi bi-gear-fill"></i> 系统配置管理</h1>
+            <a href="/" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left"></i> 返回主页
+            </a>
+        </div>
+
+        <!-- 显示消息 -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+
+        <!-- 配置表单 -->
+        <form action="/config/update" method="post">
+            <!-- 支付宝配置 -->
+            <div class="config-section">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="bi bi-credit-card"></i> 支付宝配置</h5>
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="testConfig('alipay')">
+                            <i class="bi bi-check-circle"></i> 测试配置
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="alipay_app_id" class="form-label">应用ID</label>
+                                    <input type="text" class="form-control" id="alipay_app_id" name="config_ALIPAY_APP_ID" 
+                                           value="{{ configs.ALIPAY_APP_ID.value if configs.ALIPAY_APP_ID else '' }}" 
+                                           placeholder="请输入支付宝应用ID">
+                                    <div class="config-description">支付宝开放平台应用的唯一标识</div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="alipay_notify_url" class="form-label">异步通知地址</label>
+                                    <input type="url" class="form-control" id="alipay_notify_url" name="config_ALIPAY_NOTIFY_URL" 
+                                           value="{{ configs.ALIPAY_NOTIFY_URL.value if configs.ALIPAY_NOTIFY_URL else '' }}" 
+                                           placeholder="https://yourdomain.com/notify">
+                                    <div class="config-description">支付宝异步通知回调地址</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="alipay_return_url" class="form-label">同步跳转地址</label>
+                                    <input type="url" class="form-control" id="alipay_return_url" name="config_ALIPAY_RETURN_URL" 
+                                           value="{{ configs.ALIPAY_RETURN_URL.value if configs.ALIPAY_RETURN_URL else '' }}" 
+                                           placeholder="https://yourdomain.com/success">
+                                    <div class="config-description">支付完成后跳转地址</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="alipay_private_key" class="form-label">应用私钥</label>
+                            <textarea class="form-control sensitive-input" id="alipay_private_key" name="config_ALIPAY_PRIVATE_KEY" 
+                                      rows="6" placeholder="请输入RSA私钥（包含BEGIN和END标记）">{{ configs.ALIPAY_PRIVATE_KEY.value if configs.ALIPAY_PRIVATE_KEY else '' }}</textarea>
+                            <div class="config-description">应用RSA私钥，用于签名</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="alipay_public_key" class="form-label">支付宝公钥</label>
+                            <textarea class="form-control sensitive-input" id="alipay_public_key" name="config_ALIPAY_PUBLIC_KEY" 
+                                      rows="6" placeholder="请输入支付宝公钥（包含BEGIN和END标记）">{{ configs.ALIPAY_PUBLIC_KEY.value if configs.ALIPAY_PUBLIC_KEY else '' }}</textarea>
+                            <div class="config-description">支付宝公钥，用于验签</div>
+                        </div>
+                        <div id="alipay-test-result" class="test-result"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Telegram配置 -->
+            <div class="config-section">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <h5 class="mb-0"><i class="bi bi-telegram"></i> Telegram配置</h5>
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="testConfig('telegram')">
+                            <i class="bi bi-check-circle"></i> 测试配置
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="telegram_bot_token" class="form-label">Bot Token</label>
+                                    <input type="text" class="form-control sensitive-input" id="telegram_bot_token" name="config_TELEGRAM_BOT_TOKEN" 
+                                           value="{{ configs.TELEGRAM_BOT_TOKEN.display_value if configs.TELEGRAM_BOT_TOKEN else '' }}" 
+                                           placeholder="请输入Telegram Bot Token">
+                                    <div class="config-description">从@BotFather获取的Bot Token</div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="mb-3">
+                                    <label for="telegram_group_id" class="form-label">群组ID</label>
+                                    <input type="text" class="form-control" id="telegram_group_id" name="config_TELEGRAM_GROUP_ID" 
+                                           value="{{ configs.TELEGRAM_GROUP_ID.value if configs.TELEGRAM_GROUP_ID else '' }}" 
+                                           placeholder="请输入群组ID（如：-1001234567890）">
+                                    <div class="config-description">接收通知的Telegram群组ID</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="telegram-test-result" class="test-result"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 系统配置 -->
+            <div class="config-section">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="bi bi-gear"></i> 系统配置</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-4">
+                                <div class="mb-3">
+                                    <label for="your_domain" class="form-label">网站域名</label>
+                                    <input type="url" class="form-control" id="your_domain" name="config_YOUR_DOMAIN" 
+                                           value="{{ configs.YOUR_DOMAIN.value if configs.YOUR_DOMAIN else '' }}" 
+                                           placeholder="https://yourdomain.com">
+                                    <div class="config-description">网站的完整域名地址</div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="mb-3">
+                                    <label for="order_timeout" class="form-label">订单超时时间</label>
+                                    <input type="text" class="form-control" id="order_timeout" name="config_ORDER_TIMEOUT" 
+                                           value="{{ configs.ORDER_TIMEOUT.value if configs.ORDER_TIMEOUT else '2h' }}" 
+                                           placeholder="2h">
+                                    <div class="config-description">订单超时时间（如：2h, 30m）</div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="mb-3">
+                                    <label for="qr_timeout" class="form-label">二维码超时时间</label>
+                                    <input type="text" class="form-control" id="qr_timeout" name="config_QR_TIMEOUT" 
+                                           value="{{ configs.QR_TIMEOUT.value if configs.QR_TIMEOUT else '30m' }}" 
+                                           placeholder="30m">
+                                    <div class="config-description">二维码有效时间（如：30m, 1h）</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 操作按钮 -->
+            <div class="d-flex justify-content-between">
+                <div>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-check-lg"></i> 保存配置
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" onclick="location.reload()">
+                        <i class="bi bi-arrow-clockwise"></i> 重置
+                    </button>
+                </div>
+                <div>
+                    <a href="/config/backup" class="btn btn-outline-info">
+                        <i class="bi bi-download"></i> 备份配置
+                    </a>
+                    <button type="button" class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#restoreModal">
+                        <i class="bi bi-upload"></i> 恢复配置
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- 恢复配置模态框 -->
+    <div class="modal fade" id="restoreModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">恢复配置</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form action="/config/restore" method="post" enctype="multipart/form-data">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="backup_file" class="form-label">选择备份文件</label>
+                            <input type="file" class="form-control" id="backup_file" name="backup_file" accept=".json" required>
+                            <div class="form-text">请选择之前导出的JSON格式配置备份文件</div>
+                        </div>
+                        <div class="alert alert-warning">
+                            <i class="bi bi-exclamation-triangle"></i> 
+                            <strong>注意：</strong>恢复配置将覆盖当前所有配置，请确保备份文件正确。
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                        <button type="submit" class="btn btn-warning">确认恢复</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function testConfig(type) {
+            const resultDiv = document.getElementById(type + '-test-result');
+            resultDiv.innerHTML = '<div class="alert alert-info"><i class="bi bi-hourglass-split"></i> 正在测试配置...</div>';
+            
+            const formData = new FormData();
+            formData.append('test_type', type);
+            
+            fetch('/config/test', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                const alertClass = data.success ? 'alert-success' : 'alert-danger';
+                const icon = data.success ? 'bi-check-circle' : 'bi-x-circle';
+                resultDiv.innerHTML = `<div class="alert ${alertClass}"><i class="bi ${icon}"></i> ${data.message}</div>`;
+            })
+            .catch(error => {
+                resultDiv.innerHTML = '<div class="alert alert-danger"><i class="bi bi-x-circle"></i> 测试请求失败</div>';
+            });
+        }
+        
+        // 敏感信息输入框处理
+        document.querySelectorAll('.sensitive-input').forEach(input => {
+            input.addEventListener('focus', function() {
+                if (this.value.includes('*')) {
+                    this.value = '';
+                    this.placeholder = '请重新输入完整内容';
+                }
+            });
+        });
+    </script>
+</body>
+</html>
