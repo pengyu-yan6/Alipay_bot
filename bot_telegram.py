@@ -31,15 +31,50 @@ async def start(update: Update, context: CallbackContext):
     await update.message.reply_text(f'你好 {user.first_name}! 使用 /recharge 充值余额')
 
 async def recharge(update: Update, context: CallbackContext):
-    """处理/recharge命令"""
-    keyboard = [
+    """处理/recharge命令 - 显示商品和充值选项"""
+    from bot_common import get_products
+    
+    # 获取活跃商品
+    products = get_products()
+    
+    keyboard = []
+    
+    # 添加商品按钮（每行最多2个）
+    if products:
+        keyboard.append([InlineKeyboardButton("🛍️ === 商品购买 === 🛍️", callback_data='products_header')])
+        
+        for i in range(0, len(products), 2):
+            row = []
+            for j in range(2):
+                if i + j < len(products):
+                    product = products[i + j]
+                    product_id, name, description, price, category, status, created_at, updated_at = product
+                    # 按钮文本：商品名 - 价格
+                    button_text = f"🛒 {name} - ¥{price}"
+                    callback_data = f"product_{product_id}"
+                    row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
+            keyboard.append(row)
+        
+        # 添加分隔线
+        keyboard.append([InlineKeyboardButton("💰 === 自定义充值 === 💰", callback_data='custom_header')])
+    
+    # 添加固定金额充值按钮
+    keyboard.extend([
         [InlineKeyboardButton("💰 10 RMB", callback_data='10')],
         [InlineKeyboardButton("💰 20 RMB", callback_data='20')],
         [InlineKeyboardButton("💰 50 RMB", callback_data='50')],
         [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
-    ]
+    ])
+    
     reply_markup = InlineKeyboardMarkup(keyboard)
-    await update.message.reply_text('请选择充值金额:', reply_markup=reply_markup)
+    
+    message_text = "🎉 欢迎使用充值系统！\n\n"
+    if products:
+        message_text += "📦 选择商品直接购买，或选择下方自定义充值："
+    else:
+        message_text += "💰 请选择充值金额："
+    
+    await update.message.reply_text(message_text, reply_markup=reply_markup)
 
 async def button_click(update: Update, context: CallbackContext):
     """处理按钮点击事件"""
@@ -47,17 +82,64 @@ async def button_click(update: Update, context: CallbackContext):
     await query.answer()
     
     user_id = query.from_user.id
+
+    # 在 button_click 函数开头添加
+    if query.data.startswith('confirm_product_'):
+        product_id = int(query.data.split('_')[2])
+        await confirm_product_purchase(query, product_id, context)
+        return
+
+    # 处理商品购买
+    if query.data.startswith('product_'):
+        product_id = int(query.data.split('_')[1])
+        await handle_product_purchase(query, product_id, context)
+        return
+    
+    # 处理标题按钮（无操作）
+    if query.data in ['products_header', 'custom_header']:
+        await query.answer("请选择具体选项")
+        return
     
     # 检查是否是返回菜单按钮
     if query.data == 'back_to_menu':
-        keyboard = [
-            [InlineKeyboardButton("💰 10 RMB", callback_data='10')],
-            [InlineKeyboardButton("💰 20 RMB", callback_data='20')],
-            [InlineKeyboardButton("💰 50 RMB", callback_data='50')],
+        from bot_common import get_products
+        products = get_products()
+        
+        keyboard = []
+        
+        # 重新生成商品按钮
+        if products:
+            keyboard.append([InlineKeyboardButton("🛍️ === 商品购买 === 🛍️", callback_data='products_header')])
+            
+            for i in range(0, len(products), 2):
+                row = []
+                for j in range(2):
+                    if i + j < len(products):
+                        product = products[i + j]
+                        product_id, name, description, price, category, status, created_at, updated_at = product
+                        button_text = f"🛒 {name} - ¥{price}"
+                        callback_data = f"product_{product_id}"
+                        row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
+                keyboard.append(row)
+            
+            keyboard.append([InlineKeyboardButton("💰 === 自定义充值 === 💰", callback_data='custom_header')])
+        
+        keyboard.extend([
+            # [InlineKeyboardButton("💰 10 RMB", callback_data='10')],
+            # [InlineKeyboardButton("💰 20 RMB", callback_data='20')],
+            # [InlineKeyboardButton("💰 50 RMB", callback_data='50')],
             [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
-        ]
+        ])
+        
         reply_markup = InlineKeyboardMarkup(keyboard)
-        await query.edit_message_text('请选择充值金额:', reply_markup=reply_markup)
+        
+        message_text = "🎉 欢迎使用充值系统！\n\n"
+        if products:
+            message_text += "📦 选择商品直接购买，或选择下方自定义充值："
+        else:
+            message_text += "💰 请选择充值金额："
+        
+        await query.edit_message_text(message_text, reply_markup=reply_markup)
         # 清除用户状态
         user_states.pop(user_id, None)
         return
@@ -68,7 +150,7 @@ async def button_click(update: Update, context: CallbackContext):
         keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]
         reply_markup = InlineKeyboardMarkup(keyboard)
         await query.edit_message_text(
-            '请输入自定义充值金额（单位：元）\n\n💡 示例：88.88\n⚠️ 最小金额：0.01元，最大金额：9999元',
+            '请输入自定义充值金额（单位：元）\n\n💡 示例：88.88\n⚠️ 最小金额：0.01元，最大金额：999999999元',
             reply_markup=reply_markup
         )
         return
@@ -225,6 +307,69 @@ async def process_payment(query, amount, subject, context):
         logger.error(f"支付处理失败: {e}")
         traceback.print_exc()
         await query.message.reply_text("系统错误，请稍后再试")
+
+async def handle_product_purchase(query, product_id, context):
+    """处理商品购买"""
+    from bot_common import get_product_by_id
+    
+    try:
+        # 获取商品信息
+        product = get_product_by_id(product_id)
+        if not product:
+            await query.edit_message_text("❌ 商品不存在或已下架")
+            return
+        
+        _, name, description, price, category, status, created_at, updated_at = product
+        
+        if status != 'active':
+            await query.edit_message_text("❌ 商品已下架")
+            return
+        
+        # 显示商品详情和确认按钮
+        product_info = f"📦 商品详情\n\n"
+        product_info += f"🏷️ 名称：{name}\n"
+        if description:
+            product_info += f"📝 描述：{description}\n"
+        if category:
+            product_info += f"🏪 分类：{category}\n"
+        product_info += f"💰 价格：¥{price}\n\n"
+        product_info += f"确认购买此商品吗？"
+        
+        keyboard = [
+            [InlineKeyboardButton(f"✅ 确认购买 ¥{price}", callback_data=f"confirm_product_{product_id}")],
+            [InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await query.edit_message_text(product_info, reply_markup=reply_markup)
+        
+    except Exception as e:
+        logger.error(f"处理商品购买失败: {e}")
+        await query.edit_message_text("❌ 处理失败，请稍后重试")
+
+async def confirm_product_purchase(query, product_id, context):
+    """确认商品购买并生成支付"""
+    from bot_common import get_product_by_id
+    
+    try:
+        product = get_product_by_id(product_id)
+        if not product:
+            await query.edit_message_text("❌ 商品不存在")
+            return
+        
+        _, name, description, price, category, status, created_at, updated_at = product
+        
+        # 生成商品说明
+        subject = f"{name}"
+        if description:
+            subject += f" - {description}"
+        
+        # 调用支付处理
+        await process_payment(query, float(price), subject, context)
+        
+    except Exception as e:
+        logger.error(f"确认商品购买失败: {e}")
+        await query.edit_message_text("❌ 处理失败，请稍后重试")
 
 # ========== 主程序 ==========
 def main():
