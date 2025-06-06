@@ -114,3 +114,8 @@ def validate_alipay_config():
 # 启动时验证配置
 if __name__ != '__main__':
     validate_alipay_config()
+
+# ==================== 客服配置 ====================
+CUSTOMER_SERVICE_URL = os.getenv('CUSTOMER_SERVICE_URL', 'https://t.me/your_support_bot')
+CUSTOMER_SERVICE_PHONE = os.getenv('CUSTOMER_SERVICE_PHONE', '')
+CUSTOMER_SERVICE_EMAIL = os.getenv('CUSTOMER_SERVICE_EMAIL', '')

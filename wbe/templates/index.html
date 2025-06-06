@@ -38,6 +38,27 @@
                     <i class="bi bi-list-ul"></i> 订单记录
                 </button>
             </li>
+            <!-- 在现有导航标签后添加 -->
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="config-tab" data-bs-toggle="tab" data-bs-target="#config" type="button" role="tab">
+                    <i class="bi bi-gear-fill"></i> 系统配置
+                </button>
+            </li>
+            
+            <!-- 在tab-content中添加配置标签页 -->
+            <div class="tab-pane fade" id="config" role="tabpanel">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="bi bi-gear-fill"></i> 系统配置管理
+                    </div>
+                    <div class="card-body text-center">
+                        <p class="mb-4">管理支付宝、Telegram和系统相关配置</p>
+                        <a href="/config" class="btn btn-primary">
+                            <i class="bi bi-gear"></i> 进入配置管理
+                        </a>
+                    </div>
+                </div>
+            </div>
         </ul>
 
         <div class="tab-content" id="mainTabsContent">
@@ -208,9 +229,14 @@
                 <div class="card">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span><i class="bi bi-list-ul"></i> 订单记录</span>
-                        <a href="/clear_orders_confirm" class="btn btn-danger btn-sm" onclick="return confirm('确定要清除所有订单数据吗？此操作不可恢复！')">
-                            <i class="bi bi-trash"></i> 清除订单数据
-                        </a>
+                        <div>
+                            <button class="btn btn-primary btn-sm me-2" onclick="refreshOrders()">
+                                <i class="bi bi-arrow-clockwise"></i> 刷新订单
+                            </button>
+                            <a href="/clear_orders_confirm" class="btn btn-danger btn-sm" onclick="return confirm('确定要清除所有订单数据吗？此操作不可恢复！')">
+                                <i class="bi bi-trash"></i> 清除订单数据
+                            </a>
+                        </div>
                     </div>
                     <div class="card-body">
                         {% if orders %}
@@ -330,5 +356,51 @@
             editProduct(id, name, description, price, category);
         }
     </script>
+    <script>
+        function refreshOrders() {
+            // 显示加载状态
+            const refreshBtn = document.querySelector('button[onclick="refreshOrders()"]');
+            const originalText = refreshBtn.innerHTML;
+            refreshBtn.innerHTML = '<i class="bi bi-arrow-clockwise spin"></i> 刷新中...';
+            refreshBtn.disabled = true;
+            
+            // 重新加载页面并保持在订单记录标签页
+            const url = new URL(window.location);
+            url.searchParams.set('tab', 'orders');
+            window.location.href = url.toString();
+        }
+        
+        // 页面加载时检查是否需要显示订单记录标签页
+        document.addEventListener('DOMContentLoaded', function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.get('tab') === 'orders') {
+                const ordersTab = document.getElementById('orders-tab');
+                const ordersPane = document.getElementById('orders');
+                
+                // 移除其他活跃标签
+                document.querySelectorAll('.nav-link.active').forEach(tab => {
+                    tab.classList.remove('active');
+                });
+                document.querySelectorAll('.tab-pane.show.active').forEach(pane => {
+                    pane.classList.remove('show', 'active');
+                });
+                
+                // 激活订单记录标签
+                ordersTab.classList.add('active');
+                ordersPane.classList.add('show', 'active');
+            }
+        });
+    </script>
+    
+    <style>
+        .spin {
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+    </style>
 </body>
 </html>

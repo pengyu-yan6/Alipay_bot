@@ -17,6 +17,7 @@ from alipay.aop.api.domain.AlipayTradeWapPayModel import AlipayTradeWapPayModel
 
 
 # ========== 数据库操作 ==========
+# 在init_db函数中添加配置表创建
 def init_db():
     """初始化数据库，创建订单表和商品表"""
     conn = sqlite3.connect('database.db')
@@ -142,6 +143,42 @@ def init_db():
         
         logging.info("已插入默认商品数据")
     
+    # 创建系统配置表
+    c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='system_config'")
+    config_table_exists = c.fetchone()
+    
+    if not config_table_exists:
+        c.execute('''CREATE TABLE system_config
+                     (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         config_key TEXT UNIQUE NOT NULL,
+                         config_value TEXT,
+                         description TEXT,
+                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                     )''')
+        logging.info("已创建system_config表")
+        
+        # 插入默认配置
+        default_configs = [
+            ('ALIPAY_APP_ID', '', '支付宝应用ID'),
+            ('ALIPAY_APP_PRIVATE_KEY', '', '支付宝应用私钥'),
+            ('ALIPAY_PUBLIC_KEY', '', '支付宝公钥'),
+            ('ALIPAY_NOTIFY_URL', '', '支付宝异步通知地址'),
+            ('ALIPAY_RETURN_URL', '', '支付宝同步跳转地址'),
+            ('ALIPAY_SIGN_TYPE', 'RSA2', '支付宝签名类型'),
+            ('ALIPAY_DEBUG', 'True', '支付宝调试模式'),
+            ('ALIPAY_SERVER_URL', 'https://openapi.alipaydev.com/gateway.do', '支付宝服务器地址'),
+            ('TELEGRAM_BOT_TOKEN', '', 'Telegram机器人Token'),
+            ('TELEGRAM_GROUP_ID', '', 'Telegram群组ID')
+        ]
+        
+        for config_key, config_value, description in default_configs:
+            c.execute("INSERT INTO system_config (config_key, config_value, description) VALUES (?, ?, ?)", 
+                     (config_key, config_value, description))
+        
+        logging.info("已插入默认配置数据")
+
     conn.commit()
     conn.close()
 
@@ -341,3 +378,90 @@ def generate_qr_code(url):
     img.save(bio, 'PNG')
     bio.seek(0)
     return bio
+
+# 配置管理函数
+def get_config(key, default_value=None):
+    """获取配置值"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    c.execute("SELECT config_value FROM system_config WHERE config_key = ?", (key,))
+    result = c.fetchone()
+    conn.close()
+    return result[0] if result else default_value
+
+def set_config(key, value):
+    """设置配置值"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    c.execute("UPDATE system_config SET config_value = ?, updated_at = CURRENT_TIMESTAMP WHERE config_key = ?", (value, key))
+    if c.rowcount == 0:
+        c.execute("INSERT INTO system_config (config_key, config_value) VALUES (?, ?)", (key, value))
+    conn.commit()
+    conn.close()
+
+def get_all_configs():
+    """获取所有配置"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    c.execute("SELECT * FROM system_config ORDER BY config_key")
+    configs = c.fetchall()
+    conn.close()
+    return configs
+
+def update_env_file(configs):
+    """更新.env文件"""
+    try:
+        env_path = '.env'
+        
+        # 读取现有内容
+        existing_content = {}
+        if os.path.exists(env_path):
+            with open(env_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#') and '=' in line:
+                        key, value = line.split('=', 1)
+                        existing_content[key] = value
+        
+        # 更新配置
+        for key, value in configs.items():
+            if value is not None:
+                existing_content[key] = value
+        
+        # 写回文件
+        with open(env_path, 'w', encoding='utf-8') as f:
+            f.write("# 支付宝配置\n")
+            f.write(f"ALIPAY_APP_ID={existing_content.get('ALIPAY_APP_ID', '')}\n")
+            f.write(f"ALIPAY_SERVER_URL={existing_content.get('ALIPAY_SERVER_URL', 'https://openapi-sandbox.dl.alipaydev.com/gateway.do')}\n")
+            f.write(f"ALIPAY_SIGN_TYPE={existing_content.get('ALIPAY_SIGN_TYPE', 'RSA2')}\n\n")
+            
+            # 私钥处理
+            private_key = existing_content.get('ALIPAY_PRIVATE_KEY', '')
+            if private_key and not private_key.startswith('"'):
+                private_key = f'"{private_key}"'
+            f.write(f"ALIPAY_PRIVATE_KEY={private_key}\n\n")
+            
+            # 公钥处理
+            public_key = existing_content.get('ALIPAY_PUBLIC_KEY', '')
+            if public_key and not public_key.startswith('"'):
+                public_key = f'"{public_key}"'
+            f.write(f"ALIPAY_PUBLIC_KEY={public_key}\n\n")
+            
+            f.write("# Telegram配置\n")
+            f.write(f"TELEGRAM_BOT_TOKEN={existing_content.get('TELEGRAM_BOT_TOKEN', '')}\n")
+            f.write(f"TELEGRAM_GROUP_ID={existing_content.get('TELEGRAM_GROUP_ID', '')}\n\n")
+            
+            f.write("# 网站配置\n")
+            f.write(f"YOUR_DOMAIN={existing_content.get('YOUR_DOMAIN', '')}\n")
+            f.write(f"ORDER_TIMEOUT={existing_content.get('ORDER_TIMEOUT', '2h')}\n")
+            f.write(f"QR_TIMEOUT={existing_content.get('QR_TIMEOUT', '30m')}\n\n")
+            
+            f.write("# 支付宝回调配置\n")
+            f.write(f"ALIPAY_NOTIFY_URL={existing_content.get('ALIPAY_NOTIFY_URL', '')}\n")
+            f.write(f"ALIPAY_RETURN_URL={existing_content.get('ALIPAY_RETURN_URL', '')}\n")
+        
+        logging.info("已更新.env文件")
+        return True
+    except Exception as e:
+        logging.error(f"更新.env文件失败: {e}")
+        return False

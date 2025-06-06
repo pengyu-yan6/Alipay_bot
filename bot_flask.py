@@ -13,7 +13,7 @@ from bot_common import (
     init_db, generate_alipay_url, generate_qr_code, get_orders, update_order, get_order_by_id,
     get_products, add_product, update_product, delete_product, get_product_by_id, create_order
 )
-from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID
+from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID, CUSTOMER_SERVICE_URL, CUSTOMER_SERVICE_PHONE, CUSTOMER_SERVICE_EMAIL
 
 # 创建Flask应用实例
 app = Flask(__name__, template_folder='wbe/templates', static_folder='wbe/static')
@@ -290,7 +290,12 @@ def test_config():
 @app.route('/success')
 def payment_success():
     """支付成功页面"""
-    return render_template('success.html', message="支付成功！")
+    message = request.args.get('message', '支付成功！')
+    return render_template('success.html', 
+                         message=message,
+                         customer_service_url=CUSTOMER_SERVICE_URL,
+                         customer_service_phone=CUSTOMER_SERVICE_PHONE,
+                         customer_service_email=CUSTOMER_SERVICE_EMAIL)
 
 
 def send_payment_success_notification(order_id):
@@ -621,3 +626,172 @@ def clear_orders_confirm():
         """
     except Exception as e:
         return f"获取订单数量失败: {str(e)}", 500
+
+# 在现有导入后添加
+from bot_common import get_config, set_config, get_all_configs, update_env_file
+import json
+
+# 在现有路由后添加配置管理路由
+@app.route('/config', methods=['GET'])
+def config_page():
+    """配置管理页面"""
+    try:
+        configs = get_all_configs()
+        config_dict = {}
+        for config in configs:
+            key = config[1]  # config_key
+            value = config[2] if config[2] else ''  # config_value
+            is_sensitive = config[5]  # is_sensitive
+            
+            # 敏感信息脱敏显示
+            if is_sensitive and value:
+                if len(value) > 10:
+                    display_value = value[:6] + '*' * (len(value) - 10) + value[-4:]
+                else:
+                    display_value = '*' * len(value)
+            else:
+                display_value = value
+            
+            config_dict[key] = {
+                'value': value,
+                'display_value': display_value,
+                'description': config[4],  # description
+                'is_sensitive': is_sensitive,
+                'config_type': config[3]  # config_type
+            }
+        
+        return render_template('config.html', configs=config_dict)
+    except Exception as e:
+        logging.error(f"配置页面加载失败: {e}")
+        return f"配置页面加载失败: {str(e)}", 500
+
+@app.route('/config/update', methods=['POST'])
+def update_config():
+    """更新配置"""
+    try:
+        # 获取表单数据
+        config_updates = {}
+        for key in request.form:
+            if key.startswith('config_'):
+                config_key = key[7:]  # 移除'config_'前缀
+                config_value = request.form[key].strip()
+                config_updates[config_key] = config_value
+                
+                # 更新数据库
+                set_config(config_key, config_value)
+        
+        # 更新.env文件
+        if update_env_file(config_updates):
+            flash('配置更新成功！重启应用后生效。', 'success')
+        else:
+            flash('配置更新成功，但.env文件更新失败。', 'warning')
+        
+        return redirect(url_for('config_page'))
+    except Exception as e:
+        logging.error(f"配置更新失败: {e}")
+        flash(f'配置更新失败: {str(e)}', 'error')
+        return redirect(url_for('config_page'))
+
+@app.route('/config/test', methods=['POST'])
+def test_config_api():
+    """测试配置"""
+    try:
+        test_type = request.form.get('test_type')
+        result = {'success': False, 'message': ''}
+        
+        if test_type == 'alipay':
+            # 测试支付宝配置
+            try:
+                from config import alipay_config
+                if alipay_config.app_id and alipay_config.app_private_key:
+                    result['success'] = True
+                    result['message'] = '支付宝配置验证成功'
+                else:
+                    result['message'] = '支付宝配置不完整'
+            except Exception as e:
+                result['message'] = f'支付宝配置测试失败: {str(e)}'
+        
+        elif test_type == 'telegram':
+            # 测试Telegram配置
+            try:
+                if TELEGRAM_BOT_TOKEN:
+                    import requests
+                    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getMe"
+                    response = requests.get(url, timeout=10)
+                    if response.status_code == 200:
+                        result['success'] = True
+                        result['message'] = 'Telegram Bot配置验证成功'
+                    else:
+                        result['message'] = 'Telegram Bot Token无效'
+                else:
+                    result['message'] = 'Telegram Bot Token未配置'
+            except Exception as e:
+                result['message'] = f'Telegram配置测试失败: {str(e)}'
+        
+        return jsonify(result)
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'测试失败: {str(e)}'})
+
+@app.route('/config/backup', methods=['GET'])
+def backup_config():
+    """备份配置"""
+    try:
+        configs = get_all_configs()
+        backup_data = {}
+        for config in configs:
+            backup_data[config[1]] = config[2]  # key: value
+        
+        from flask import Response
+        import json
+        from datetime import datetime
+        
+        backup_json = json.dumps(backup_data, indent=2, ensure_ascii=False)
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        
+        return Response(
+            backup_json,
+            mimetype='application/json',
+            headers={'Content-Disposition': f'attachment; filename=config_backup_{timestamp}.json'}
+        )
+    except Exception as e:
+        flash(f'配置备份失败: {str(e)}', 'error')
+        return redirect(url_for('config_page'))
+
+@app.route('/config/restore', methods=['POST'])
+def restore_config():
+    """恢复配置"""
+    try:
+        if 'backup_file' not in request.files:
+            flash('请选择备份文件', 'error')
+            return redirect(url_for('config_page'))
+        
+        file = request.files['backup_file']
+        if file.filename == '':
+            flash('请选择备份文件', 'error')
+            return redirect(url_for('config_page'))
+        
+        if file and file.filename.endswith('.json'):
+            try:
+                backup_data = json.loads(file.read().decode('utf-8'))
+                
+                # 恢复配置
+                for key, value in backup_data.items():
+                    set_config(key, value)
+                
+                # 更新.env文件
+                if update_env_file(backup_data):
+                    flash('配置恢复成功！重启应用后生效。', 'success')
+                else:
+                    flash('配置恢复成功，但.env文件更新失败。', 'warning')
+                    
+            except json.JSONDecodeError:
+                flash('备份文件格式错误', 'error')
+            except Exception as e:
+                flash(f'配置恢复失败: {str(e)}', 'error')
+        else:
+            flash('请选择有效的JSON备份文件', 'error')
+        
+        return redirect(url_for('config_page'))
+    except Exception as e:
+        flash(f'配置恢复失败: {str(e)}', 'error')
+        return redirect(url_for('config_page'))

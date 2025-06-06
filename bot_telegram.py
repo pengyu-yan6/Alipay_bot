@@ -28,7 +28,7 @@ STATE_WAITING_SUBJECT = "waiting_subject"
 async def start(update: Update, context: CallbackContext):
     """处理/start命令"""
     user = update.message.from_user
-    await update.message.reply_text(f'你好 {user.first_name}! 使用 /recharge 充值余额')
+    await update.message.reply_text(f'你好 {user.first_name}! \n请使用： /recharge \n充值余额')
 
 async def recharge(update: Update, context: CallbackContext):
     """处理/recharge命令 - 显示商品和充值选项"""
