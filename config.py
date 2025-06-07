@@ -136,3 +136,7 @@ SESSION_TIMEOUT = int(os.getenv('SESSION_TIMEOUT', '3600'))  # 1小时
 # 验证码配置
 CAPTCHA_LENGTH = int(os.getenv('CAPTCHA_LENGTH', '4'))
 CAPTCHA_TIMEOUT = int(os.getenv('CAPTCHA_TIMEOUT', '300'))  # 5分钟
+
+# 在 config.py 中添加或修改
+DOMAIN = 'nidegege.icu'  # 您的域名
+BASE_URL = f'https://{DOMAIN}'  # 完整的基础URL

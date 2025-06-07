@@ -42,8 +42,6 @@ lxml==5.4.0
 Mako==1.3.10
 MarkupSafe==3.0.2
 Nuitka==2.4.11
-# Editable install with no version control (nuitkagui==0.1.0)
--e d:/ptthon-nuitka-gui/nuitkagui-main/nuitkagui-main
 ordered-set==4.1.0
 packaging==25.0
 parsel==1.10.0
