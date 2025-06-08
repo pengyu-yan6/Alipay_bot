@@ -230,14 +230,13 @@ def get_product_by_id(product_id):
     return product
 
 def generate_unique_order_id():
-    """生成唯一的订单ID"""
+    """生成唯一的订单ID - 纯数字版本"""
     import time
     import random
-    import uuid
-    # 使用时间戳 + UUID确保唯一性
+    # 使用时间戳 + 随机数确保唯一性
     timestamp = int(time.time())
-    unique_id = str(uuid.uuid4())[:8]
-    return f"{timestamp}_{unique_id}"
+    random_num = random.randint(1000, 9999)  # 4位随机数
+    return f"{timestamp}{random_num}"  # 纯数字字符串
 
 # 在create_order函数中添加明确的时间戳
 from datetime import datetime
@@ -384,9 +383,23 @@ def generate_alipay_url(order_id, amount, subject):
 # ========== Web界面辅助函数 ==========
 def generate_qr_code(url):
     """生成二维码图片并返回字节流"""
-    img = qrcode.make(url)
+    import qrcode
+    from io import BytesIO
+    
+    # 优化二维码配置，减小文件大小
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,  # 最低纠错级别
+        box_size=8,  # 减小盒子大小
+        border=2,   # 减小边框
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    
+    # 生成图片
+    img = qr.make_image(fill_color="black", back_color="white")
     bio = BytesIO()
-    img.save(bio, 'PNG')
+    img.save(bio, 'PNG', optimize=True)  # 优化PNG
     bio.seek(0)
     return bio
 

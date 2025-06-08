@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session, make_response
+from flask import Flask, render_template, request, redirect, url_for, session, jsonify, send_file, flash, make_response
 from werkzeug.utils import secure_filename
 import os
 import sys
@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 import asyncio
+import sqlite3  # 添加sqlite3导入
 from datetime import datetime, timedelta
 from functools import wraps
 import random
@@ -13,6 +14,10 @@ import string
 import io
 import base64
 from PIL import Image, ImageDraw, ImageFont
+
+# 添加Telegram相关导入
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+from config import TELEGRAM_BOT_TOKEN
 
 # 添加项目根目录到 Python 路径
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -461,11 +466,47 @@ def send_payment_success_notification(order_id):
     except Exception as e:
         logger.error(f"Error sending payment notification: {e}")
 
-async def send_telegram_notification():
-    """发送Telegram通知（异步）"""
+# 修改函数签名和实现
+async def send_telegram_notification(order_id):
+    """发送Telegram通知并删除二维码消息（异步）"""
     try:
-        # 这里可以添加Telegram通知逻辑
-        pass
+        # 创建Bot实例
+        bot = Bot(token=TELEGRAM_BOT_TOKEN)
+        
+        # 从数据库获取订单信息
+        conn = sqlite3.connect('database.db')
+        c = conn.cursor()
+        c.execute("SELECT chat_id, message_id, username, amount, subject FROM orders WHERE id = ?", (order_id,))
+        order = c.fetchone()
+        
+        if order and order[0] and order[1]:  # 确保有chat_id和message_id
+            chat_id, message_id, username, amount, subject = order
+            
+            # 删除二维码消息
+            try:
+                await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+                logger.info(f"已删除订单 {order_id} 的二维码消息")
+                
+                # 清除数据库中的message_id
+                c.execute("UPDATE orders SET message_id = NULL WHERE id = ?", (order_id,))
+                
+            except Exception as e:
+                logger.warning(f"删除二维码消息失败: {e}")
+            
+            # 发送支付成功通知
+            success_message = f"✅ 支付成功！\n💰 金额：{amount}元\n📝 商品：{subject}\n🆔 订单号：{order_id}\n\n感谢您的购买！"
+            keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+            
+            await bot.send_message(
+                chat_id=int(chat_id),
+                text=success_message,
+                reply_markup=reply_markup
+            )
+            
+        conn.commit()
+        conn.close()
+        
     except Exception as e:
         logger.error(f"Error in telegram notification: {e}")
 
@@ -474,7 +515,7 @@ def run_async_notification(order_id):
     try:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(send_telegram_notification())
+        loop.run_until_complete(send_telegram_notification(order_id))  # 传递order_id参数
         loop.close()
     except Exception as e:
         logger.error(f"Error running async notification: {e}")
@@ -674,20 +715,24 @@ def update_config():
 def test_config_api():
     """测试配置API"""
     try:
-        from config import validate_alipay_config
+        test_type = request.form.get('test_type', 'alipay')
         
-        is_valid, message = validate_alipay_config()
-        
-        if is_valid:
-            flash('配置测试成功', 'success')
+        if test_type == 'alipay':
+            from config import validate_alipay_config
+            is_valid, message = validate_alipay_config()
+            return jsonify({'success': is_valid, 'message': message})
+                
+        elif test_type == 'telegram':
+            from config import validate_telegram_config
+            is_valid, message = validate_telegram_config()
+            return jsonify({'success': is_valid, 'message': message})
+            
         else:
-            flash(f'配置测试失败: {message}', 'error')
+            return jsonify({'success': False, 'message': f'不支持的测试类型: {test_type}'})
             
     except Exception as e:
         logger.error(f"Error testing config: {e}")
-        flash(f'配置测试失败: {str(e)}', 'error')
-    
-    return redirect(url_for('config_page'))
+        return jsonify({'success': False, 'message': f'配置测试失败: {str(e)}'})
 
 @app.route('/config/backup', methods=['GET'])
 @login_required

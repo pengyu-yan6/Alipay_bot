@@ -321,11 +321,26 @@ async def process_payment(query, amount, subject, context):
         # 生成二维码
         bio = generate_qr_code(payment_url)
         
-        # 发送二维码给用户
-        qr_message = await query.message.reply_photo(
-            photo=bio,
-            caption=f"📦 商品：{subject}\n💰 金额：{amount}元\n🆔 订单号：{order_id}\n\n⏰ 请在30分钟内完成支付"
-        )
+        # 发送二维码给用户（添加重试机制）
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                qr_message = await query.message.reply_photo(
+                    photo=bio,
+                    caption=f"📦 商品：{subject}\n💰 金额：{amount}元\n🆔 订单号：{order_id}\n\n⏰ 请在30分钟内完成支付",
+                    read_timeout=30,  # 设置读取超时
+                    write_timeout=30  # 设置写入超时
+                )
+                break  # 成功发送，跳出重试循环
+            except Exception as e:
+                logger.warning(f"发送二维码失败 (尝试 {attempt + 1}/{max_retries}): {e}")
+                if attempt == max_retries - 1:  # 最后一次尝试
+                    # 如果图片发送失败，尝试发送文本链接
+                    await query.message.reply_text(
+                        f"📦 商品：{subject}\n💰 金额：{amount}元\n🆔 订单号：{order_id}\n\n💳 支付链接：{payment_url}\n\n⏰ 请在30分钟内完成支付"
+                    )
+                    return
+                await asyncio.sleep(1)  # 等待1秒后重试
         
         # 更新订单的二维码消息ID
         conn = sqlite3.connect('database.db')
@@ -419,8 +434,19 @@ def main():
     # 初始化数据库
     init_db()
     
-    # 创建 Telegram Application
-    application = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+    # 创建 Telegram Application 并配置超时
+    from telegram.request import HTTPXRequest
+    
+    # 配置更长的超时时间
+    request = HTTPXRequest(
+        connection_pool_size=8,
+        read_timeout=30.0,  # 读取超时30秒
+        write_timeout=30.0,  # 写入超时30秒
+        connect_timeout=15.0,  # 连接超时10秒
+        pool_timeout=8.0  # 连接池超时5秒
+    )
+    
+    application = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).request(request).build()
     
     # 添加处理器
     application.add_handler(CommandHandler('start', start))

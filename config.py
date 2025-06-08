@@ -84,10 +84,10 @@ if __name__ == '__main__':
 # 在文件末尾添加
 # 当前验证逻辑过于简单
 def validate_alipay_config():
+    """验证支付宝配置"""
     issues = []
     if not alipay_config.app_id:
         issues.append("缺少 ALIPAY_APP_ID")
-    # 只检查是否存在，没有验证格式
     elif not alipay_config.app_id.isdigit():
         issues.append("ALIPAY_APP_ID 格式不正确，应为纯数字")
     
@@ -110,11 +110,78 @@ def validate_alipay_config():
         issues.append("ALIPAY_SERVER_URL 必须使用HTTPS")
     
     if issues:
-        logger.error(f"支付宝配置问题: {', '.join(issues)}")
-        return False
+        error_msg = f"支付宝配置问题: {'; '.join(issues)}"
+        logger.error(error_msg)
+        return False, error_msg
     
     logger.info("支付宝配置验证通过")
-    return True
+    return True, "支付宝配置验证通过"
+
+def validate_telegram_config():
+    """验证Telegram配置"""
+    issues = []
+    
+    # 检查Bot Token
+    if not TELEGRAM_BOT_TOKEN:
+        issues.append("缺少 TELEGRAM_BOT_TOKEN")
+    elif ':' not in TELEGRAM_BOT_TOKEN:
+        issues.append("TELEGRAM_BOT_TOKEN 格式不正确，应为 'bot_id:token' 格式")
+    elif len(TELEGRAM_BOT_TOKEN.split(':')[0]) < 8:
+        issues.append("TELEGRAM_BOT_TOKEN 中的 bot_id 格式不正确")
+    
+    # 检查群组ID
+    if not TELEGRAM_GROUP_ID:
+        issues.append("缺少 TELEGRAM_GROUP_ID")
+    elif not (TELEGRAM_GROUP_ID.startswith('-') and TELEGRAM_GROUP_ID[1:].isdigit()):
+        issues.append("TELEGRAM_GROUP_ID 格式不正确，应为负数格式（如：-1001234567890）")
+    
+    if issues:
+        error_msg = f"Telegram配置问题: {'; '.join(issues)}"
+        logger.error(error_msg)
+        return False, error_msg
+    
+    # 尝试连接Telegram API进行实际验证
+    try:
+        import asyncio
+        from telegram import Bot
+        
+        async def test_bot():
+            bot = Bot(token=TELEGRAM_BOT_TOKEN)
+            try:
+                # 测试Bot Token是否有效
+                bot_info = await bot.get_me()
+                logger.info(f"Bot连接成功: {bot_info.username}")
+                
+                # 测试是否能向群组发送消息
+                test_message = await bot.send_message(
+                    chat_id=TELEGRAM_GROUP_ID,
+                    text="🔧 配置测试消息（将立即删除）"
+                )
+                await bot.delete_message(
+                    chat_id=TELEGRAM_GROUP_ID,
+                    message_id=test_message.message_id
+                )
+                
+                return True, "Telegram配置验证成功，Bot可以正常发送消息到指定群组"
+            except Exception as e:
+                logger.error(f"Telegram API测试失败: {e}")
+                return False, f"Telegram API测试失败: {str(e)}"
+        
+        # 运行异步测试
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            result = loop.run_until_complete(test_bot())
+            return result
+        finally:
+            loop.close()
+            
+    except ImportError:
+        logger.warning("python-telegram-bot 库未安装，跳过API测试")
+        return True, "Telegram配置格式验证通过（未进行API连接测试）"
+    except Exception as e:
+        logger.error(f"Telegram配置测试异常: {e}")
+        return False, f"配置测试异常: {str(e)}"
 
 # 启动时验证配置
 if __name__ != '__main__':
