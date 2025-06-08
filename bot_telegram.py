@@ -24,6 +24,72 @@ user_states = {}
 STATE_WAITING_AMOUNT = "waiting_amount"
 STATE_WAITING_SUBJECT = "waiting_subject"
 
+# 分页配置
+PRODUCTS_PER_PAGE = 8  # 每页显示4个商品
+
+# ========== 分页辅助函数 ==========
+def create_products_keyboard(products, page=0, total_pages=1):
+    """创建商品分页键盘"""
+    keyboard = []
+    
+    if products:
+        # 添加商品标题
+        keyboard.append([InlineKeyboardButton("🛍️ === 商品购买 === 🛍️", callback_data='products_header')])
+        
+        # 计算当前页的商品
+        start_idx = page * PRODUCTS_PER_PAGE
+        end_idx = start_idx + PRODUCTS_PER_PAGE
+        page_products = products[start_idx:end_idx]
+        
+        # 添加商品按钮（每行最多2个）
+        for i in range(0, len(page_products), 2):
+            row = []
+            for j in range(2):
+                if i + j < len(page_products):
+                    product = page_products[i + j]
+                    product_id, name, description, price, category, status, created_at, updated_at = product
+                    button_text = f"🛒 {name} - ¥{price}"
+                    callback_data = f"product_{product_id}"
+                    row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
+            keyboard.append(row)
+        
+        # 添加分页按钮
+        if total_pages > 1:
+            pagination_row = []
+            
+            # 上一页按钮
+            if page > 0:
+                pagination_row.append(InlineKeyboardButton("⬅️ 上一页", callback_data=f'page_{page-1}'))
+            
+            # 页码显示
+            pagination_row.append(InlineKeyboardButton(f"📄 {page+1}/{total_pages}", callback_data='page_info'))
+            
+            # 下一页按钮
+            if page < total_pages - 1:
+                pagination_row.append(InlineKeyboardButton("➡️ 下一页", callback_data=f'page_{page+1}'))
+            
+            keyboard.append(pagination_row)
+    
+    # 添加自定义充值按钮
+    keyboard.append([InlineKeyboardButton("🎯 自定义金额充值", callback_data='custom_amount')])
+    
+    return keyboard
+
+def get_products_message_text(products, page=0, total_pages=1, total_products=0):
+    """获取商品页面的消息文本"""
+    message_text = "🎉 欢迎使用充值系统！\n\n"
+    
+    if products:
+        start_idx = page * PRODUCTS_PER_PAGE + 1
+        end_idx = min((page + 1) * PRODUCTS_PER_PAGE, total_products)
+        message_text += f"📦 商品列表 (第{page+1}页，共{total_pages}页)\n"
+        message_text += f"显示第 {start_idx}-{end_idx} 个商品，共 {total_products} 个\n\n"
+        message_text += "选择商品直接购买，或选择自定义金额充值："
+    else:
+        message_text += "💰 暂无商品，请选择自定义金额充值："
+    
+    return message_text
+
 # ========== 命令处理函数 ==========
 async def start(update: Update, context: CallbackContext):
     """处理/start命令"""
@@ -36,35 +102,15 @@ async def recharge(update: Update, context: CallbackContext):
     
     # 获取活跃商品
     products = get_products()
+    total_products = len(products)
+    total_pages = (total_products + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE if total_products > 0 else 1
     
-    keyboard = []
-    
-    # 添加商品按钮（每行最多2个）
-    if products:
-        keyboard.append([InlineKeyboardButton("🛍️ === 商品购买 === 🛍️", callback_data='products_header')])
-        
-        for i in range(0, len(products), 2):
-            row = []
-            for j in range(2):
-                if i + j < len(products):
-                    product = products[i + j]
-                    product_id, name, description, price, category, status, created_at, updated_at = product
-                    # 按钮文本：商品名 - 价格
-                    button_text = f"🛒 {name} - ¥{price}"
-                    callback_data = f"product_{product_id}"
-                    row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
-            keyboard.append(row)
-    
-    # 只保留自定义金额充值选项
-    keyboard.append([InlineKeyboardButton("🎯 自定义金额充值", callback_data='custom_amount')])
-    
+    # 创建键盘
+    keyboard = create_products_keyboard(products, page=0, total_pages=total_pages)
     reply_markup = InlineKeyboardMarkup(keyboard)
     
-    message_text = "🎉 欢迎使用充值系统！\n\n"
-    if products:
-        message_text += "📦 选择商品直接购买，或选择自定义金额充值："
-    else:
-        message_text += "💰 暂无商品，请选择自定义金额充值："
+    # 创建消息文本
+    message_text = get_products_message_text(products, page=0, total_pages=total_pages, total_products=total_products)
     
     await update.message.reply_text(message_text, reply_markup=reply_markup)
 
@@ -75,7 +121,24 @@ async def button_click(update: Update, context: CallbackContext):
     
     user_id = query.from_user.id
 
-    # 在 button_click 函数开头添加
+    # 处理分页按钮
+    if query.data.startswith('page_'):
+        page_data = query.data.split('_')[1]
+        
+        # 如果是页面信息按钮，不做任何操作
+        if page_data == 'info':
+            await query.answer("当前页面信息")
+            return
+        
+        try:
+            page = int(page_data)
+            await show_products_page(query, page)
+            return
+        except ValueError:
+            await query.answer("页面错误")
+            return
+
+    # 在 button_click 函数中添加
     if query.data.startswith('confirm_product_'):
         product_id = int(query.data.split('_')[2])
         await confirm_product_purchase(query, product_id, context)
@@ -94,39 +157,7 @@ async def button_click(update: Update, context: CallbackContext):
     
     # 检查是否是返回菜单按钮
     if query.data == 'back_to_menu':
-        from bot_common import get_products
-        products = get_products()
-        
-        keyboard = []
-        
-        # 重新生成商品按钮
-        if products:
-            keyboard.append([InlineKeyboardButton("🛍️ === 商品购买 === 🛍️", callback_data='products_header')])
-            
-            for i in range(0, len(products), 2):
-                row = []
-                for j in range(2):
-                    if i + j < len(products):
-                        product = products[i + j]
-                        product_id, name, description, price, category, status, created_at, updated_at = product
-                        button_text = f"🛒 {name} - ¥{price}"
-                        callback_data = f"product_{product_id}"
-                        row.append(InlineKeyboardButton(button_text, callback_data=callback_data))
-                keyboard.append(row)
-        
-        keyboard.extend([
-            [InlineKeyboardButton("🎯 自定义金额", callback_data='custom_amount')]
-        ])
-        
-        reply_markup = InlineKeyboardMarkup(keyboard)
-        
-        message_text = "🎉 欢迎使用充值系统！\n\n"
-        if products:
-            message_text += "📦 选择商品直接购买，或选择下方自定义充值："
-        else:
-            message_text += "💰 请选择充值金额："
-        
-        await query.edit_message_text(message_text, reply_markup=reply_markup)
+        await show_products_page(query, 0)
         # 清除用户状态
         user_states.pop(user_id, None)
         return
@@ -148,6 +179,31 @@ async def button_click(update: Update, context: CallbackContext):
         await process_payment(query, amount, f"充值{amount}元", context)
     except ValueError:
         await query.message.reply_text("无效的金额，请重新选择")
+
+async def show_products_page(query, page):
+    """显示指定页面的商品"""
+    from bot_common import get_products
+    
+    products = get_products()
+    total_products = len(products)
+    total_pages = (total_products + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE if total_products > 0 else 1
+    
+    # 确保页面在有效范围内
+    page = max(0, min(page, total_pages - 1))
+    
+    # 创建键盘
+    keyboard = create_products_keyboard(products, page=page, total_pages=total_pages)
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    # 创建消息文本
+    message_text = get_products_message_text(products, page=page, total_pages=total_pages, total_products=total_products)
+    
+    try:
+        await query.edit_message_text(message_text, reply_markup=reply_markup)
+    except Exception as e:
+        logger.error(f"编辑消息失败: {e}")
+        # 如果编辑失败，发送新消息
+        await query.message.reply_text(message_text, reply_markup=reply_markup)
 
 async def handle_message(update: Update, context: CallbackContext):
     """处理用户文本消息"""

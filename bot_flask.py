@@ -183,7 +183,27 @@ def index():
     """主页 - 显示订单和商品管理页面"""
     try:
         from bot_common import get_products, get_orders
-        products = get_products()
+        
+        # 获取活跃标签页参数
+        active_tab = request.args.get('active_tab', 'products')
+        
+        # 获取分页参数
+        page = request.args.get('page', 1, type=int)
+        per_page = 24  # 每页显示8个商品
+        
+        # 获取所有商品
+        all_products = get_products()
+        total_products = len(all_products)
+        
+        # 计算分页
+        total_pages = (total_products + per_page - 1) // per_page
+        start_idx = (page - 1) * per_page
+        end_idx = start_idx + per_page
+        products = all_products[start_idx:end_idx]
+        
+        # 生成页码列表
+        page_numbers = list(range(1, total_pages + 1))
+        
         orders = get_orders()
         
         # 计算统计信息
@@ -192,14 +212,25 @@ def index():
         pending_orders = len([order for order in orders if order[4] == 'pending'])
         
         return render_template('index.html', 
-                             products=products, 
+                             products=products,
+                             all_products=all_products,  # 用于商品管理页面
                              orders=orders,
                              total_orders=total_orders,
                              total_amount=total_amount,
-                             pending_orders=pending_orders)
+                             pending_orders=pending_orders,
+                             # 分页相关
+                             current_page=page,
+                             total_pages=total_pages,
+                             page_numbers=page_numbers,
+                             has_prev=page > 1,
+                             has_next=page < total_pages,
+                             prev_page=page - 1 if page > 1 else None,
+                             next_page=page + 1 if page < total_pages else None,
+                             # 活跃标签页
+                             active_tab=active_tab)
     except Exception as e:
         logger.error(f"Error in index route: {e}")
-        return render_template('index.html', products=[], orders=[])
+        return render_template('index.html', products=[], orders=[], active_tab='products')
 
 @app.route('/products')
 @login_required
@@ -222,7 +253,7 @@ def add_product_route():
         
         if not name or not description or price <= 0:
             flash('请填写完整的商品信息', 'error')
-            return redirect(url_for('index'))
+            return redirect(url_for('index', active_tab='manage'))
         
         add_product(name, description, price, category)
         flash('商品添加成功', 'success')
@@ -231,7 +262,8 @@ def add_product_route():
         logger.error(f"Error adding product: {e}")
         flash(f'添加商品失败: {str(e)}', 'error')
     
-    return redirect(url_for('index'))
+    # 重定向到商品管理标签页
+    return redirect(url_for('index', active_tab='manage'))
 
 @app.route('/update_product/<int:product_id>', methods=['POST'])
 @login_required
@@ -247,7 +279,7 @@ def update_product_route(product_id):
         
         if not name or not description or price <= 0:
             flash('请填写完整的商品信息', 'error')
-            return redirect(url_for('index'))
+            return redirect(url_for('index', active_tab='manage'))  # 修改这里
         
         update_product(product_id, name, description, price, category)
         flash('商品更新成功', 'success')
@@ -256,7 +288,7 @@ def update_product_route(product_id):
         logger.error(f"Error updating product: {e}")
         flash(f'更新商品失败: {str(e)}', 'error')
     
-    return redirect(url_for('index'))
+    return redirect(url_for('index', active_tab='manage'))  # 修改这里
 
 @app.route('/delete_product/<int:product_id>', methods=['POST'])
 @login_required
@@ -270,7 +302,7 @@ def delete_product_route(product_id):
         logger.error(f"Error deleting product: {e}")
         flash(f'删除商品失败: {str(e)}', 'error')
     
-    return redirect(url_for('index'))
+    return redirect(url_for('index', active_tab='manage'))  # 修改这里
 
 @app.route('/buy_product/<int:product_id>', methods=['POST'])
 @login_required
@@ -734,4 +766,21 @@ if __name__ == '__main__':
     
     # 启动Flask应用
     app.run(host='0.0.0.0', port=5000, debug=True)
+
+# 在 clear_orders_confirm 函数后添加以下代码
+
+@app.route('/clear_orders_execute', methods=['POST'])
+@login_required
+def clear_orders_execute():
+    """执行清空订单操作"""
+    try:
+        from bot_common import clear_all_orders
+        clear_all_orders()
+        flash('所有订单已成功清空', 'success')
+        logger.info("All orders cleared successfully")
+    except Exception as e:
+        logger.error(f"Error clearing orders: {e}")
+        flash(f'清空订单失败: {str(e)}', 'error')
+    
+    return redirect(url_for('index'))
 

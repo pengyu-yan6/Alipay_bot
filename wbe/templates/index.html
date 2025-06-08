@@ -10,6 +10,30 @@
         .product-card { transition: transform 0.2s; }
         .product-card:hover { transform: translateY(-2px); }
         .nav-tabs .nav-link.active { background-color: #0d6efd; color: white; }
+        
+        /* 分页样式 */
+        .btn-group .btn {
+            border-radius: 0;
+        }
+        .btn-group .btn:first-child {
+            border-top-left-radius: 0.375rem;
+            border-bottom-left-radius: 0.375rem;
+        }
+        .btn-group .btn:last-child {
+            border-top-right-radius: 0.375rem;
+            border-bottom-right-radius: 0.375rem;
+        }
+        
+        /* 响应式分页 */
+        @media (max-width: 768px) {
+            .btn-group {
+                flex-wrap: wrap;
+            }
+            .btn-group .btn {
+                border-radius: 0.375rem !important;
+                margin: 2px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -112,6 +136,38 @@
                     </div>
                     {% endif %}
                 </div>
+                
+                <!-- 分页导航 -->
+                {% if total_pages > 1 %}
+                <nav aria-label="商品分页导航" class="mt-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div class="text-muted">
+                            显示第 {{ (current_page - 1) * 6 + 1 }} - {{ (current_page - 1) * 6 + products|length }} 个商品，共 {{ all_products|length }} 个
+                        </div>
+                        <div class="btn-group" role="group">
+                            {% if has_prev %}
+                            <a href="{{ url_for('index', page=prev_page) }}" class="btn btn-outline-primary">
+                                <i class="bi bi-chevron-left"></i> 上一页
+                            </a>
+                            {% endif %}
+                            
+                            {% for page_num in page_numbers %}
+                                {% if page_num == current_page %}
+                                <span class="btn btn-primary">{{ page_num }}</span>
+                                {% else %}
+                                <a href="{{ url_for('index', page=page_num) }}" class="btn btn-outline-primary">{{ page_num }}</a>
+                                {% endif %}
+                            {% endfor %}
+                            
+                            {% if has_next %}
+                            <a href="{{ url_for('index', page=next_page) }}" class="btn btn-outline-primary">
+                                下一页 <i class="bi bi-chevron-right"></i>
+                            </a>
+                            {% endif %}
+                        </div>
+                    </div>
+                </nav>
+                {% endif %}
             </div>
 
             <!-- 自定义充值标签页 -->
@@ -386,13 +442,14 @@
         }
         
         // 页面加载时检查是否需要显示订单记录标签页
+        // 需要将这段代码移动到现有的 <script> 标签内，替换现有的 DOMContentLoaded 事件监听器
+        
         document.addEventListener('DOMContentLoaded', function() {
-            const urlParams = new URLSearchParams(window.location.search);
-            if (urlParams.get('tab') === 'orders') {
-                const ordersTab = document.getElementById('orders-tab');
-                const ordersPane = document.getElementById('orders');
+            // 处理活跃标签页
+            {% if active_tab %}
+                const activeTab = '{{ active_tab }}';
                 
-                // 移除其他活跃标签
+                // 移除所有活跃状态
                 document.querySelectorAll('.nav-link.active').forEach(tab => {
                     tab.classList.remove('active');
                 });
@@ -400,9 +457,42 @@
                     pane.classList.remove('show', 'active');
                 });
                 
-                // 激活订单记录标签
-                ordersTab.classList.add('active');
-                ordersPane.classList.add('show', 'active');
+                // 激活指定标签页
+                if (activeTab === 'manage') {
+                    document.getElementById('manage-tab').classList.add('active');
+                    document.getElementById('manage').classList.add('show', 'active');
+                } else if (activeTab === 'orders') {
+                    document.getElementById('orders-tab').classList.add('active');
+                    document.getElementById('orders').classList.add('show', 'active');
+                } else if (activeTab === 'custom') {
+                    document.getElementById('custom-tab').classList.add('active');
+                    document.getElementById('custom').classList.add('show', 'active');
+                } else {
+                    // 默认激活商品购买标签
+                    document.getElementById('products-tab').classList.add('active');
+                    document.getElementById('products').classList.add('show', 'active');
+                }
+            {% endif %}
+            
+            // 现有的订单标签页处理逻辑
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.get('tab') === 'orders') {
+                const ordersTab = document.getElementById('orders-tab');
+                const ordersPane = document.getElementById('orders');
+                
+                if (ordersTab && ordersPane) {
+                    // 移除其他活跃标签
+                    document.querySelectorAll('.nav-link.active').forEach(tab => {
+                        tab.classList.remove('active');
+                    });
+                    document.querySelectorAll('.tab-pane.show.active').forEach(pane => {
+                        pane.classList.remove('show', 'active');
+                    });
+                    
+                    // 激活订单记录标签
+                    ordersTab.classList.add('active');
+                    ordersPane.classList.add('show', 'active');
+                }
             }
         });
     </script>

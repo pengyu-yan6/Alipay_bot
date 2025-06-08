@@ -14,28 +14,30 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-def run_telegram_bot():
-    """在独立线程中运行Telegram机器人"""
+def run_flask_app():
+    """在独立线程中运行Flask应用"""
     try:
-        # 为新线程创建新的事件循环
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        telegram_main()
+        logger.info("启动Flask Web服务...")
+        app.run(host='0.0.0.0', port=5000, debug=False, use_reloader=False)
     except Exception as e:
-        logger.error(f"Telegram机器人启动失败: {e}")
+        logger.error(f"Flask应用启动失败: {e}")
 
 def main():
     """主启动函数"""
     # 1. 首先初始化数据库（会自动修复表结构）
     init_db()
 
-    # 2. 启动Telegram机器人线程
-    telegram_thread = threading.Thread(target=run_telegram_bot, daemon=True)
-    telegram_thread.start()
+    # 2. 启动Flask应用线程
+    flask_thread = threading.Thread(target=run_flask_app, daemon=True)
+    flask_thread.start()
+    
+    # 给Flask一点时间启动
+    import time
+    time.sleep(2)
 
-    # 3. 启动Flask应用
-    logger.info("启动Flask Web服务...")
-    app.run(host='0.0.0.0', port=5000, debug=False, use_reloader=False)
+    # 3. 在主线程中启动Telegram机器人
+    logger.info("Telegram Bot 启动中...")
+    telegram_main()
 
 if __name__ == '__main__':
     main()

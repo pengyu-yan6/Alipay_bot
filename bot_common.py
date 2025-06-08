@@ -321,6 +321,17 @@ def get_orders():
     conn.close()
     return orders
 
+# 在 get_orders 函数后添加以下函数
+
+def clear_all_orders():
+    """清空所有订单数据"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    c.execute("DELETE FROM orders")
+    conn.commit()
+    conn.close()
+    logging.info("All orders have been cleared from database")
+
 
 # ========== 支付宝支付 ==========
 def generate_alipay_url(order_id, amount, subject):
