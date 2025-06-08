@@ -93,7 +93,9 @@ def generate_captcha():
     
     return captcha_text, f"data:image/png;base64,{image_base64}"
 
-@app.route('/login')
+from config import ADMIN_PATH
+
+@app.route(ADMIN_PATH)
 def login():
     """登录页面"""
     if 'logged_in' in session and session['logged_in']:
@@ -113,7 +115,7 @@ def login():
     
     return render_template('login.html', captcha_image=captcha_image, captcha_id=captcha_id)
 
-@app.route('/login', methods=['POST'])
+@app.route(ADMIN_PATH, methods=['POST'])
 def login_process():
     """处理登录请求"""
     username = request.form.get('username')

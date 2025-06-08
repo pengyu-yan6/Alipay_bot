@@ -140,3 +140,6 @@ CAPTCHA_TIMEOUT = int(os.getenv('CAPTCHA_TIMEOUT', '300'))  # 5分钟
 # 在 config.py 中添加或修改
 DOMAIN = 'nidegege.icu'  # 您的域名
 BASE_URL = f'https://{DOMAIN}'  # 完整的基础URL
+
+# 管理面板访问路径
+ADMIN_PATH = os.getenv('ADMIN_PATH', '/admin-panel-x7k9m2n8')

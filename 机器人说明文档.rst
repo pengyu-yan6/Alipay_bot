@@ -1,10 +1,7 @@
 # 充值机器人系统说明文档
 
 # 启动使用
-# 安装Nginx（推荐）
-sudo apt update
-sudo apt install nginx
-
+需要配置反代
 # ### 1. fix_database.py
 作用 ：
 
