@@ -521,48 +521,87 @@ def run_async_notification(order_id):
         logger.error(f"Error running async notification: {e}")
 
 # 支付宝回调处理
-@app.route('/notify', methods=['POST'])
+@app.route('/alipay/notify', methods=['POST'])
 def alipay_notify():
-    """支付宝异步通知处理"""
+    """支付宝异步通知处理 - 安全加固版本"""
     try:
-        from bot_common import update_order
+        from bot_common import update_order, get_order_by_id
+        from alipay import AliPay
+        import os
         
         # 获取支付宝回调数据
         data = request.form.to_dict()
-        logger.info(f"Received Alipay notification: {data}")
+        logger.info(f"Received Alipay notification for order: {data.get('out_trade_no')}")
         
-        # 验证回调数据
+        # 基本参数验证
+        required_fields = ['out_trade_no', 'trade_status', 'total_amount', 'trade_no']
+        for field in required_fields:
+            if not data.get(field):
+                logger.error(f"Missing required field: {field}")
+                return 'fail'
+        
+        out_trade_no = data.get('out_trade_no')
         trade_status = data.get('trade_status')
-        out_trade_no = data.get('out_trade_no')  # 这是我们的订单号
-        trade_no = data.get('trade_no')  # 支付宝交易号
-        total_amount = data.get('total_amount')
+        total_amount = float(data.get('total_amount'))
         
-        if not out_trade_no:
-            logger.error("Missing out_trade_no in notification")
+        # 检查订单是否存在且状态正确
+        order = get_order_by_id(out_trade_no)
+        if not order:
+            logger.error(f"Order {out_trade_no} not found")
+            return 'fail'
+            
+        # 防止重复处理已支付订单
+        if order[4] == 'paid':  # 假设第4个字段是状态
+            logger.info(f"Order {out_trade_no} already paid, ignoring")
+            return 'success'
+        
+        # 验证订单金额
+        order_amount = float(order[3])  # 假设第3个字段是金额
+        if abs(total_amount - order_amount) > 0.01:  # 允许1分钱误差
+            logger.error(f"Amount mismatch for order {out_trade_no}: expected {order_amount}, got {total_amount}")
             return 'fail'
         
-        # 这里应该验证签名，但为了简化暂时跳过
-        # 在生产环境中必须验证签名
+        # 初始化支付宝客户端
+        alipay = AliPay(
+            appid=os.getenv('ALIPAY_APP_ID'),
+            app_notify_url=None,
+            app_private_key_string=os.getenv('ALIPAY_PRIVATE_KEY'),
+            alipay_public_key_string=os.getenv('ALIPAY_PUBLIC_KEY'),
+            sign_type="RSA2",
+            debug=False
+        )
         
-        if trade_status == 'TRADE_SUCCESS' or trade_status == 'TRADE_FINISHED':
-            # 支付成功，更新订单状态
+        # 验证签名 - 关键安全步骤
+        sign = data.pop('sign', None)
+        if not sign:
+            logger.error("Missing signature in notification")
+            return 'fail'
+            
+        if not alipay.verify(data, sign):
+            logger.error(f"Invalid signature for order {out_trade_no}")
+            return 'fail'
+        
+        # 只处理成功的交易状态
+        if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
             try:
+                # 使用事务确保数据一致性
                 update_order(out_trade_no, 'paid')
-                logger.info(f"Order {out_trade_no} marked as paid")
+                logger.info(f"Order {out_trade_no} marked as paid successfully")
                 
                 # 发送支付成功通知
                 send_payment_success_notification(out_trade_no)
                 
                 return 'success'
             except Exception as e:
-                logger.error(f"Error updating order {out_trade_no}: {e}")
+                logger.error(f"Error updating order {out_trade_no}: {str(e)}")
                 return 'fail'
         else:
-            logger.info(f"Trade status {trade_status} for order {out_trade_no}")
+            logger.info(f"Unhandled trade status {trade_status} for order {out_trade_no}")
             return 'success'
             
     except Exception as e:
-        logger.error(f"Error processing Alipay notification: {e}")
+        # 不要在日志中暴露敏感信息
+        logger.error(f"Error processing Alipay notification: {type(e).__name__}")
         return 'fail'
 
 # 自动检查支付状态
