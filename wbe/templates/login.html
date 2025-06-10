@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>系统登录 - 充值管理系统</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .login-container {
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+            padding: 40px;
+            width: 100%;
+            max-width: 400px;
+        }
+        .login-header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .login-header h2 {
+            color: #333;
+            font-weight: 600;
+        }
+        .form-control {
+            border-radius: 10px;
+            border: 2px solid #e1e5e9;
+            padding: 12px 15px;
+            transition: all 0.3s ease;
+        }
+        .form-control:focus {
+            border-color: #667eea;
+            box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
+        }
+        .btn-login {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 10px;
+            padding: 12px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+        }
+        .btn-login:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        .captcha-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .captcha-image {
+            border: 2px solid #e1e5e9;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        .captcha-refresh {
+            color: #667eea;
+            cursor: pointer;
+            font-size: 1.2em;
+        }
+        .captcha-refresh:hover {
+            color: #764ba2;
+        }
+    </style>
+</head>
+<body>
+    <div class="login-container">
+        <div class="login-header">
+            <i class="bi bi-shield-lock" style="font-size: 3rem; color: #667eea;"></i>
+            <h2>系统登录</h2>
+            <p class="text-muted">充值管理系统</p>
+        </div>
+        
+        <!-- 显示Flash消息 -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ 'danger' if category == 'error' else category }} alert-dismissible fade show" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+        
+        <form method="POST" action="{{ url_for('login_process') }}">
+            <div class="mb-3">
+                <label for="username" class="form-label">
+                    <i class="bi bi-person"></i> 用户名
+                </label>
+                <input type="text" class="form-control" id="username" name="username" required>
+            </div>
+            
+            <div class="mb-3">
+                <label for="password" class="form-label">
+                    <i class="bi bi-lock"></i> 密码
+                </label>
+                <input type="password" class="form-control" id="password" name="password" required>
+            </div>
+            
+            <div class="mb-3">
+                <label for="captcha" class="form-label">
+                    <i class="bi bi-shield-check"></i> 验证码
+                </label>
+                <div class="captcha-container">
+                    <input type="text" class="form-control" id="captcha" name="captcha" placeholder="请输入验证码" required style="flex: 1;">
+                    <img id="captcha-image" src="{{ captcha_image }}" alt="验证码" class="captcha-image" onclick="refreshCaptcha()">
+                    <i class="bi bi-arrow-clockwise captcha-refresh" onclick="refreshCaptcha()" title="刷新验证码"></i>
+                </div>
+                <small class="text-muted">点击图片或刷新按钮可更换验证码</small>
+            </div>
+            
+            <input type="hidden" id="captcha-id" name="captcha_id" value="{{ captcha_id }}">
+            
+            <button type="submit" class="btn btn-primary btn-login w-100">
+                <i class="bi bi-box-arrow-in-right"></i> 登录
+            </button>
+        </form>
+        
+        <div class="text-center mt-3">
+            <small class="text-muted">
+                <i class="bi bi-info-circle"></i> 
+            </small>
+        </div>
+    </div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function refreshCaptcha() {
+            fetch('/refresh_captcha')
+                .then(response => response.json())
+                .then(data => {
+                    document.getElementById('captcha-image').src = data.captcha_image;
+                    document.getElementById('captcha-id').value = data.captcha_id;
+                    document.getElementById('captcha').value = '';
+                })
+                .catch(error => {
+                    console.error('刷新验证码失败:', error);
+                    alert('刷新验证码失败，请重试');
+                });
+        }
+        
+        // 自动聚焦到用户名输入框
+        document.getElementById('username').focus();
+        
+        // 回车键提交表单
+        document.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                document.querySelector('form').submit();
+            }
+        });
+    </script>
+</body>
+</html>

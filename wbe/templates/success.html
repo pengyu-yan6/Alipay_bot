@@ -1,41 +1,304 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
-    <title>支付成功</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>支付结果</title>
     <style>
-        body { text-align: center; padding: 50px; }
-        .message { font-size: 24px; color: #28a745; margin: 20px 0; }
-        .container { max-width: 600px; }
-        .btn-group { margin-top: 20px; }
-        .btn-group .btn { margin: 0 10px; }
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 20px;
+            text-align: center;
+            background-color: #f5f5f5;
+            line-height: 1.6;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .success { color: #28a745; }
+        .pending { color: #ffc107; }
+        .error { color: #dc3545; }
+        .info { color: #17a2b8; }
+        .btn {
+            display: inline-block;
+            padding: 12px 24px;
+            margin: 10px;
+            text-decoration: none;
+            border-radius: 5px;
+            color: white;
+            font-weight: bold;
+            transition: background-color 0.3s;
+        }
+        .btn:hover {
+            opacity: 0.9;
+            transform: translateY(-1px);
+        }
+        .btn-primary { background-color: #007bff; }
+        .btn-success { background-color: #28a745; }
+        .btn-secondary { background-color: #6c757d; }
+        .status-check {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            background-color: #f8f9fa;
+        }
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-left: 10px;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .order-info {
+            background-color: #e9ecef;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+        }
+        .countdown {
+            font-weight: bold;
+            color: #007bff;
+        }
+        .hidden {
+            display: none;
+        }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>支付结果</h1>
-        <div class="message">{{ message }}</div>
-        <div class="checkmark">✓</div>
-        <p class="mt-4">您的支付已成功处理，系统将在几分钟内为您充值余额。</p>
+        {% if status == 'paid' %}
+            <h1 class="success">✅ 支付成功！</h1>
+            <p>您的订单已支付完成，感谢您的购买！</p>
+            {% if order_id %}
+                <div class="order-info">
+                    <strong>订单号：</strong>{{ order_id }}
+                </div>
+            {% endif %}
+            
+        {% elif status == 'pending' %}
+            <h1 class="pending">⏳ 支付处理中</h1>
+            <p>正在确认您的支付状态，请稍候...</p>
+            {% if order_id %}
+                <div class="order-info">
+                    <strong>订单号：</strong>{{ order_id }}
+                </div>
+            {% endif %}
+            
+        {% elif status == 'error' %}
+            <h1 class="error">❌ 处理失败</h1>
+            <p>{{ message or '支付处理过程中出现错误，请联系客服' }}</p>
+            {% if order_id %}
+                <div class="order-info">
+                    <strong>订单号：</strong>{{ order_id }}
+                </div>
+            {% endif %}
+            
+        {% elif status == 'cancelled' %}
+            <h1 class="error">❌ 订单已取消</h1>
+            <p>该订单已被取消，如有疑问请联系客服</p>
+            {% if order_id %}
+                <div class="order-info">
+                    <strong>订单号：</strong>{{ order_id }}
+                </div>
+            {% endif %}
+            
+        {% else %}
+            <h1 class="info">📋 订单信息</h1>
+            {% if order_id %}
+                <div class="order-info">
+                    <strong>订单号：</strong>{{ order_id }}
+                </div>
+            {% else %}
+                <p>未找到订单信息</p>
+            {% endif %}
+        {% endif %}
         
-        <div class="btn-group">
-            <a href="/" class="btn btn-success">返回管理页面</a>
-            {% if customer_service_url %}
-            <a href="{{ customer_service_url }}" class="btn btn-primary" target="_blank">联系客服</a>
-            {% endif %}
-        </div>
-        
-        {% if customer_service_phone or customer_service_email %}
-        <div class="mt-4">
-            <p class="text-muted">其他联系方式：</p>
-            {% if customer_service_phone %}
-            <p><strong>客服电话：</strong>{{ customer_service_phone }}</p>
-            {% endif %}
-            {% if customer_service_email %}
-            <p><strong>客服邮箱：</strong>{{ customer_service_email }}</p>
-            {% endif %}
+        <!-- 统一的状态检查区域 - 只在有订单号时显示 -->
+        {% if order_id %}
+        <div id="status-check-container" class="status-check">
+            <p id="check-message">点击下方按钮检查支付状态</p>
+            <button onclick="checkPaymentStatus()" id="manual-check-btn" class="btn btn-primary">检查支付状态</button>
         </div>
         {% endif %}
+        
+        <div style="margin-top: 30px;">
+            <a href="/" class="btn btn-primary">返回管理页面</a>
+            <a href="https://t.me/yanhuoidc_bot" class="btn btn-success">联系客服</a>
+        </div>
     </div>
+
+    <script>
+        // 全局变量
+        let checkCount = 0;
+        const maxChecks = 10;
+        const checkInterval = 3000; // 3秒
+        let isChecking = false;
+        
+        // 获取页面参数
+        const urlParams = new URLSearchParams(window.location.search);
+        const orderId = urlParams.get('order_id') || '{{ order_id|default("") }}';
+        const currentStatus = '{{ status|default("unknown") }}';
+        
+        // DOM元素引用
+        const statusCheckContainer = document.getElementById('status-check-container');
+        const checkMessage = document.getElementById('check-message');
+        const manualBtn = document.getElementById('manual-check-btn');
+        
+        // 更新检查消息
+        function updateCheckMessage(message, showButton = false) {
+            if (checkMessage) {
+                checkMessage.innerHTML = message;
+            }
+            
+            if (manualBtn) {
+                manualBtn.style.display = showButton ? 'inline-block' : 'none';
+            }
+        }
+        
+        // 显示/隐藏状态检查容器
+        function toggleStatusCheckContainer(show) {
+            if (statusCheckContainer) {
+                statusCheckContainer.style.display = show ? 'block' : 'none';
+            }
+        }
+        
+        // 检查支付状态
+        function checkPaymentStatus() {
+            if (!orderId) {
+                updateCheckMessage('❌ 订单号缺失', true);
+                return;
+            }
+            
+            if (isChecking) {
+                return; // 防止重复请求
+            }
+            
+            isChecking = true;
+            updateCheckMessage('正在检查支付状态... <span class="loading"></span>', false);
+            
+            fetch('/api/check-payment-status', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({order_id: orderId})
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                return response.json();
+            })
+            .then(data => {
+                isChecking = false;
+                
+                if (data.success) {
+                    handlePaymentStatusResponse(data);
+                } else {
+                    updateCheckMessage(`❌ ${data.message || '检查失败'}`, true);
+                }
+            })
+            .catch(error => {
+                isChecking = false;
+                console.error('Payment status check error:', error);
+                updateCheckMessage('❌ 网络错误，请检查网络连接后重试', true);
+            });
+        }
+        
+        // 处理支付状态响应
+        function handlePaymentStatusResponse(data) {
+            switch(data.status) {
+                case 'paid':
+                    updateCheckMessage('✅ 支付成功！正在刷新页面...');
+                    setTimeout(() => {
+                        window.location.href = `/success?order_id=${orderId}&status=paid`;
+                    }, 1500);
+                    break;
+                    
+                case 'pending':
+                    checkCount++;
+                    if (checkCount < maxChecks) {
+                        const nextCheckTime = Math.ceil(checkInterval / 1000);
+                        updateCheckMessage(`⏳ 支付处理中，${nextCheckTime}秒后自动重试... (${checkCount}/${maxChecks})`);
+                        setTimeout(checkPaymentStatus, checkInterval);
+                    } else {
+                        updateCheckMessage('⏳ 支付确认中，已达到最大重试次数，请手动检查或联系客服', true);
+                    }
+                    break;
+                    
+                case 'cancelled':
+                    updateCheckMessage('❌ 订单已取消');
+                    setTimeout(() => {
+                        window.location.href = `/success?order_id=${orderId}&status=cancelled`;
+                    }, 2000);
+                    break;
+                    
+                case 'not_found':
+                    updateCheckMessage('❌ 订单不存在', true);
+                    break;
+                    
+                default:
+                    updateCheckMessage(`ℹ️ ${data.message || '未知状态'}`, true);
+            }
+        }
+        
+        // 初始化页面状态
+        function initializePage() {
+            if (!orderId) {
+                toggleStatusCheckContainer(false);
+                return;
+            }
+            
+            // 根据当前状态设置初始消息和按钮状态
+            switch(currentStatus) {
+                case 'paid':
+                    toggleStatusCheckContainer(false);
+                    break;
+                    
+                case 'pending':
+                    toggleStatusCheckContainer(true);
+                    updateCheckMessage('正在检查支付状态，请稍候...', false);
+                    // 延迟2秒后开始自动检查
+                    setTimeout(checkPaymentStatus, 2000);
+                    break;
+                    
+                case 'error':
+                case 'cancelled':
+                    toggleStatusCheckContainer(false);
+                    break;
+                    
+                default:
+                    toggleStatusCheckContainer(true);
+                    updateCheckMessage('点击下方按钮检查支付状态', true);
+            }
+        }
+        
+        // 页面加载完成后的初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            initializePage();
+        });
+        
+        // 页面可见性变化时的处理
+        document.addEventListener('visibilitychange', function() {
+            if (!document.hidden && currentStatus === 'pending' && orderId) {
+                // 页面重新可见时，重置计数器并检查一次
+                checkCount = 0;
+                setTimeout(checkPaymentStatus, 1000);
+            }
+        });
+    </script>
 </body>
 </html>

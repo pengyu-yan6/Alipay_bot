@@ -56,7 +56,7 @@
         </nav>
         
         <!-- 导航标签 -->
-        <ul class="nav nav-tabs mb-4" id="mainTabs" role="tablist">
+        <ul class="nav nav-tabs" id="mainTabs" role="tablist">
             <li class="nav-item" role="presentation">
                 <button class="nav-link active" id="products-tab" data-bs-toggle="tab" data-bs-target="#products" type="button" role="tab">
                     <i class="bi bi-bag-check"></i> 商品购买
@@ -77,27 +77,11 @@
                     <i class="bi bi-list-ul"></i> 订单记录
                 </button>
             </li>
-            <!-- 在现有导航标签后添加 -->
             <li class="nav-item" role="presentation">
                 <button class="nav-link" id="config-tab" data-bs-toggle="tab" data-bs-target="#config" type="button" role="tab">
                     <i class="bi bi-gear-fill"></i> 系统配置
                 </button>
             </li>
-            
-            <!-- 在tab-content中添加配置标签页 -->
-            <div class="tab-pane fade" id="config" role="tabpanel">
-                <div class="card">
-                    <div class="card-header">
-                        <i class="bi bi-gear-fill"></i> 系统配置管理
-                    </div>
-                    <div class="card-body text-center">
-                        <p class="mb-4">管理支付宝、Telegram和系统相关配置</p>
-                        <a href="/config" class="btn btn-primary">
-                            <i class="bi bi-gear"></i> 进入配置管理
-                        </a>
-                    </div>
-                </div>
-            </div>
         </ul>
 
         <div class="tab-content" id="mainTabsContent">
@@ -368,6 +352,21 @@
                     </div>
                 </div>
             </div>
+            
+            <!-- 系统配置标签页 -->
+            <div class="tab-pane fade" id="config" role="tabpanel">
+                <div class="card">
+                    <div class="card-header">
+                        <i class="bi bi-gear-fill"></i> 系统配置管理
+                    </div>
+                    <div class="card-body text-center">
+                        <p class="mb-4">管理支付宝、Telegram和系统相关配置</p>
+                        <a href="/config" class="btn btn-primary">
+                            <i class="bi bi-gear"></i> 进入配置管理
+                        </a>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -441,14 +440,11 @@
             window.location.href = url.toString();
         }
         
-        // 页面加载时检查是否需要显示订单记录标签页
-        // 需要将这段代码移动到现有的 <script> 标签内，替换现有的 DOMContentLoaded 事件监听器
-        
         document.addEventListener('DOMContentLoaded', function() {
             // 处理活跃标签页
-            {% if active_tab %}
-                const activeTab = '{{ active_tab }}';
-                
+            const activeTab = '{{ active_tab }}';
+            
+            if (activeTab) {
                 // 移除所有活跃状态
                 document.querySelectorAll('.nav-link.active').forEach(tab => {
                     tab.classList.remove('active');
@@ -467,12 +463,15 @@
                 } else if (activeTab === 'custom') {
                     document.getElementById('custom-tab').classList.add('active');
                     document.getElementById('custom').classList.add('show', 'active');
+                } else if (activeTab === 'config') {
+                    document.getElementById('config-tab').classList.add('active');
+                    document.getElementById('config').classList.add('show', 'active');
                 } else {
                     // 默认激活商品购买标签
                     document.getElementById('products-tab').classList.add('active');
                     document.getElementById('products').classList.add('show', 'active');
                 }
-            {% endif %}
+            }
             
             // 现有的订单标签页处理逻辑
             const urlParams = new URLSearchParams(window.location.search);

@@ -118,7 +118,7 @@ def init_db():
     products_table_exists = c.fetchone()
 
     if not products_table_exists:
-        c.execute('''CREATE极 products
+        c.execute('''CREATE TABLE products
                      (
                          id INTEGER PRIMARY KEY AUTOINCREMENT,
                          name TEXT NOT NULL,
@@ -316,8 +316,21 @@ def update_order(order_id, status):
     """更新订单状态"""
     conn = sqlite3.connect('database.db')
     c = conn.cursor()
+    
+    # 添加更新前的状态检查
+    c.execute("SELECT status FROM orders WHERE id = ?", (order_id,))
+    old_status = c.fetchone()
+    logging.info(f"更新订单 {order_id}: {old_status[0] if old_status else 'NOT_FOUND'} -> {status}")
+    
     c.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
+    affected_rows = c.rowcount
     conn.commit()
+    
+    # 验证更新结果
+    c.execute("SELECT status FROM orders WHERE id = ?", (order_id,))
+    new_status = c.fetchone()
+    logging.info(f"订单 {order_id} 更新结果: 影响行数={affected_rows}, 新状态={new_status[0] if new_status else 'NOT_FOUND'}")
+    
     conn.close()
 
 
@@ -423,7 +436,7 @@ def generate_qr_code(url):
         qr.add_data(url)
         qr.make(fit=True)
         
-        # 创建二维码图片
+        # 创建二维码图片 - 修复：通过qr对象调用make_image
         img = qr.make_image(fill_color="black", back_color="white")
         
         # 保存到字节流
@@ -436,3 +449,75 @@ def generate_qr_code(url):
     except Exception as e:
         logging.error(f"生成二维码失败: {e}")
         return None
+
+
+# ========== 配置管理函数 ==========
+def get_all_configs():
+    """获取所有配置项"""
+    try:
+        import config
+        configs = {
+            'alipay_appid': getattr(config, 'ALIPAY_APP_ID', ''),
+            'alipay_gateway': getattr(config, 'ALIPAY_GATEWAY', 'https://openapi.alipay.com/gateway.do'),
+            'alipay_return_url': getattr(config, 'ALIPAY_RETURN_URL', ''),
+            'alipay_notify_url': getattr(config, 'ALIPAY_NOTIFY_URL', ''),
+            'alipay_app_private_key': getattr(config, 'ALIPAY_APP_PRIVATE_KEY', ''),
+            'alipay_public_key': getattr(config, 'ALIPAY_PUBLIC_KEY', ''),
+            'telegram_bot_token': getattr(config, 'TELEGRAM_BOT_TOKEN', ''),
+            'telegram_group_id': getattr(config, 'TELEGRAM_GROUP_ID', ''),  # ✅ 修复：使用正确变量名
+        }
+        return configs
+    except Exception as e:
+        logging.error(f"获取配置失败: {e}")
+        return {}
+
+def set_config(key, value):
+    """设置配置项"""
+    try:
+        import config
+        # 将配置键转换为大写
+        config_key = key.upper()
+        setattr(config, config_key, value)
+        logging.info(f"配置项 {config_key} 已更新")
+        return True
+    except Exception as e:
+        logging.error(f"设置配置失败: {e}")
+        return False
+
+def update_env_file(configs):
+    """更新.env文件"""
+    try:
+        env_file = '.env'
+        env_lines = []
+        
+        # 读取现有.env文件
+        if os.path.exists(env_file):
+            with open(env_file, 'r', encoding='utf-8') as f:
+                env_lines = f.readlines()
+        
+        # 更新配置项
+        updated_keys = set()
+        for i, line in enumerate(env_lines):
+            line = line.strip()
+            if '=' in line and not line.startswith('#'):
+                key = line.split('=')[0].strip()
+                config_key = key.lower()
+                if config_key in configs:
+                    env_lines[i] = f"{key}={configs[config_key]}\n"
+                    updated_keys.add(config_key)
+        
+        # 添加新的配置项
+        for key, value in configs.items():
+            if key not in updated_keys:
+                env_key = key.upper()
+                env_lines.append(f"{env_key}={value}\n")
+        
+        # 写入.env文件
+        with open(env_file, 'w', encoding='utf-8') as f:
+            f.writelines(env_lines)
+        
+        logging.info("环境变量文件已更新")
+        return True
+    except Exception as e:
+        logging.error(f"更新环境变量文件失败: {e}")
+        return False

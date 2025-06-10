@@ -5,7 +5,6 @@ import logging
 from dotenv import load_dotenv
 from alipay.aop.api.AlipayClientConfig import AlipayClientConfig
 from alipay.aop.api.DefaultAlipayClient import DefaultAlipayClient
-import re
 
 # 加载 .env 环境变量
 load_dotenv()
@@ -19,9 +18,19 @@ logger = logging.getLogger('')
 
 # ==================== Telegram 配置 ====================
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
-TELEGRAM_GROUP_ID = os.getenv('TELEGRAM_GROUP_ID')
+TELEGRAM_GROUP_ID = os.getenv('TELEGRAM_GROUP_ID')  # 修复：使用正确的变量名
 
 # ==================== 支付宝配置 ====================
+# 修复支付宝配置变量名
+ALIPAY_APP_ID = os.getenv('ALIPAY_APP_ID')  # 修复：统一使用 ALIPAY_APP_ID
+ALIPAY_APP_PRIVATE_KEY = os.getenv('ALIPAY_PRIVATE_KEY')
+ALIPAY_PUBLIC_KEY = os.getenv('ALIPAY_PUBLIC_KEY')
+ALIPAY_GATEWAY = os.getenv('ALIPAY_SERVER_URL', 'https://openapi.alipay.com/gateway.do')
+ALIPAY_RETURN_URL = os.getenv('ALIPAY_RETURN_URL')
+ALIPAY_NOTIFY_URL = os.getenv('ALIPAY_NOTIFY_URL')
+ORDER_TIMEOUT_MINUTES = 30
+QR_TIMEOUT_MINUTES = 30
+
 # 订单超时时间
 ORDER_TIMEOUT = os.getenv('ORDER_TIMEOUT', '2h')
 
@@ -47,39 +56,24 @@ alipay_config.server_url = os.getenv('ALIPAY_SERVER_URL')
 # 支付宝应用ID
 alipay_config.app_id = os.getenv('ALIPAY_APP_ID')
 
-# 应用私钥 - 修复点：正确处理引号和换行符
-private_key = os.getenv('ALIPAY_PRIVATE_KEY', '')
-# 移除两端的空格和引号
-private_key = private_key.strip().strip('"')
-# 显式替换换行符（确保Windows兼容）
-private_key = private_key.replace('\\n', '\n')
+# 直接加载环境变量，不进行额外格式化（支付宝SDK会自动处理）
+ALIPAY_PRIVATE_KEY = os.getenv('ALIPAY_PRIVATE_KEY', '').strip('"')
+ALIPAY_PUBLIC_KEY = os.getenv('ALIPAY_PUBLIC_KEY', '').strip('"')
 
-# 验证私钥格式
-if not private_key.startswith('-----BEGIN RSA PRIVATE KEY-----'):
-    logger.error("私钥格式错误：必须以 '-----BEGIN RSA PRIVATE KEY-----' 开头")
-if not private_key.endswith('-----END RSA PRIVATE KEY-----'):
-    logger.error("私钥格式错误：必须以 '-----END RSA PRIVATE KEY-----' 结尾")
-
-# 验证私钥内容
-if not re.search(r'MI[A-Za-z0-9+/=]{100,}', private_key):
-    logger.warning("私钥内容格式异常，可能包含无效字符")
-
-alipay_config.app_private_key = private_key
-
-# 支付宝公钥 - 同样修复格式问题
-public_key = os.getenv('ALIPAY_PUBLIC_KEY', '')
-public_key = public_key.strip().strip('"').replace('\\n', '\n')
-alipay_config.alipay_public_key = public_key
+# 应用到支付宝配置
+alipay_config.app_private_key = ALIPAY_PRIVATE_KEY
+alipay_config.alipay_public_key = ALIPAY_PUBLIC_KEY
 
 # 签名类型
 alipay_config.sign_type = os.getenv('ALIPAY_SIGN_TYPE', 'RSA2')
 
+# 字符集配置
+alipay_config.charset = 'utf-8'
 
 # ==================== 支付宝客户端 ====================
 def get_alipay_client():
     """获取支付宝客户端实例"""
     return DefaultAlipayClient(alipay_client_config=alipay_config)
-
 
 # ==================== 支付模型配置 ====================
 def get_default_pay_model():
@@ -89,7 +83,6 @@ def get_default_pay_model():
     model.timeout_express = ORDER_TIMEOUT
     model.qrcode_express = QR_TIMEOUT
     return model
-
 
 # ==================== 测试配置 ====================
 if __name__ == '__main__':
@@ -103,64 +96,29 @@ if __name__ == '__main__':
     print(f"订单超时: {model.timeout_express}")
     print("\n环境变量加载成功，配置验证通过!")
 
-
-# 验证支付宝配置的函数
-def validate_alipay_config():
-    """验证支付宝配置"""
-    issues = []
-    if not alipay_config.app_id:
-        issues.append("缺少 ALIPAY_APP_ID")
-    elif not alipay_config.app_id.isdigit():
-        issues.append("ALIPAY_APP_ID 格式不正确，应为纯数字")
-
-    # 检查私钥格式
-    if not alipay_config.app_private_key:
-        issues.append("缺少 ALIPAY_PRIVATE_KEY")
-    elif not alipay_config.app_private_key.startswith('-----BEGIN RSA PRIVATE KEY-----'):
-        issues.append("ALIPAY_PRIVATE_KEY 格式不正确")
-
-    # 检查公钥格式
-    if not alipay_config.alipay_public_key:
-        issues.append("缺少 ALIPAY_PUBLIC_KEY")
-    elif not alipay_config.alipay_public_key.startswith('-----BEGIN PUBLIC KEY-----'):
-        issues.append("ALIPAY_PUBLIC_KEY 格式不正确")
-
-    # 检查服务器URL
-    if not alipay_config.server_url:
-        issues.append("缺少 ALIPAY_SERVER_URL")
-    elif not alipay_config.server_url.startswith('https://'):
-        issues.append("ALIPAY_SERVER_URL 必须使用HTTPS")
-
-    if issues:
-        error_msg = f"支付宝配置问题: {'; '.join(issues)}"
-        logger.error(error_msg)
-        return False, error_msg
-
-    logger.info("支付宝配置验证通过")
-    return True, "支付宝配置验证通过"
-
-
 # 在文件末尾添加
 # 当前验证逻辑过于简单
 def validate_alipay_config():
     """验证支付宝配置"""
     issues = []
+    
+    # 检查必要的配置项
     if not alipay_config.app_id:
         issues.append("缺少 ALIPAY_APP_ID")
     elif not alipay_config.app_id.isdigit():
         issues.append("ALIPAY_APP_ID 格式不正确，应为纯数字")
 
-    # 检查私钥格式
+    # 检查私钥
     if not alipay_config.app_private_key:
         issues.append("缺少 ALIPAY_PRIVATE_KEY")
-    elif not alipay_config.app_private_key.startswith('-----BEGIN RSA PRIVATE KEY-----'):
-        issues.append("ALIPAY_PRIVATE_KEY 格式不正确")
+    elif not ('BEGIN' in alipay_config.app_private_key and 'END' in alipay_config.app_private_key):
+        issues.append("ALIPAY_PRIVATE_KEY 格式不正确，应为完整的PEM格式")
 
-    # 检查公钥格式
+    # 检查公钥
     if not alipay_config.alipay_public_key:
         issues.append("缺少 ALIPAY_PUBLIC_KEY")
-    elif not alipay_config.alipay_public_key.startswith('-----BEGIN PUBLIC KEY-----'):
-        issues.append("ALIPAY_PUBLIC_KEY 格式不正确")
+    elif not ('BEGIN' in alipay_config.alipay_public_key and 'END' in alipay_config.alipay_public_key):
+        issues.append("ALIPAY_PUBLIC_KEY 格式不正确，应为完整的PEM格式")
 
     # 检查服务器URL
     if not alipay_config.server_url:
@@ -168,14 +126,26 @@ def validate_alipay_config():
     elif not alipay_config.server_url.startswith('https://'):
         issues.append("ALIPAY_SERVER_URL 必须使用HTTPS")
 
+    # 检查回调地址
+    if not ALIPAY_NOTIFY_URL:
+        issues.append("缺少 ALIPAY_NOTIFY_URL，支付回调将无法工作")
+    if not ALIPAY_RETURN_URL:
+        issues.append("缺少 ALIPAY_RETURN_URL，支付跳转将无法工作")
+
     if issues:
         error_msg = f"支付宝配置问题: {'; '.join(issues)}"
         logger.error(error_msg)
         return False, error_msg
 
-    logger.info("支付宝配置验证通过")
-    return True, "支付宝配置验证通过"
-
+    # 尝试创建支付宝客户端进行实际验证
+    try:
+        client = get_alipay_client()
+        logger.info("支付宝客户端创建成功")
+        return True, "支付宝配置验证通过"
+    except Exception as e:
+        error_msg = f"支付宝客户端创建失败: {str(e)}"
+        logger.error(error_msg)
+        return False, error_msg
 
 def validate_telegram_config():
     """验证Telegram配置"""
@@ -186,7 +156,7 @@ def validate_telegram_config():
         issues.append("缺少 TELEGRAM_BOT_TOKEN")
     elif ':' not in TELEGRAM_BOT_TOKEN:
         issues.append("TELEGRAM_BOT_TOKEN 格式不正确，应为 'bot_id:token' 格式")
-    elif len(TELEGRAM_BOT_TOKEN .split(':')[0]) < 8:
+    elif len(TELEGRAM_BOT_TOKEN.split(':')[0]) < 8:
         issues.append("TELEGRAM_BOT_TOKEN 中的 bot_id 格式不正确")
 
     # 检查群组ID
@@ -215,7 +185,7 @@ def validate_telegram_config():
                 # 测试是否能向群组发送消息
                 test_message = await bot.send_message(
                     chat_id=TELEGRAM_GROUP_ID,
-                    text="🔧🔧 配置测试消息（将立即删除）"
+                    text="🔧 配置测试消息（将立即删除）"
                 )
                 await bot.delete_message(
                     chat_id=TELEGRAM_GROUP_ID,
@@ -243,7 +213,6 @@ def validate_telegram_config():
         logger.error(f"Telegram配置测试异常: {e}")
         return False, f"配置测试异常: {str(e)}"
 
-
 # 启动时验证配置
 if __name__ != '__main__':
     validate_alipay_config()
@@ -266,7 +235,7 @@ CAPTCHA_LENGTH = int(os.getenv('CAPTCHA_LENGTH', '4'))
 CAPTCHA_TIMEOUT = int(os.getenv('CAPTCHA_TIMEOUT', '300'))  # 5分钟
 
 # 在 config.py 中添加或修改
-DOMAIN = 'nidegege.icu'  # 您的域名
+DOMAIN = 'www.yanhuoidc.com'  # 您的域名
 BASE_URL = f'https://{DOMAIN}'  # 完整的基础URL
 
 # 管理面板访问路径

@@ -16,9 +16,9 @@ import base64
 from PIL import Image, ImageDraw, ImageFont
 
 # 添加Telegram相关导入
+# 添加Telegram相关导入
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
-from config import TELEGRAM_BOT_TOKEN
-
+from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID
 # 添加项目根目录到 Python 路径
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
@@ -215,8 +215,8 @@ def index():
         
         # 计算统计信息
         total_orders = len(orders)
-        total_amount = sum(float(order[3]) for order in orders if order[4] == 'paid')
-        pending_orders = len([order for order in orders if order[4] == 'pending'])
+        total_amount = sum(float(order[2]) for order in orders if order[3] == 'paid')
+        pending_orders = len([order for order in orders if order[3] == 'pending'])
         
         return render_template('index.html', 
                              products=products,
@@ -408,12 +408,12 @@ def debug_config():
     """调试配置信息"""
     try:
         from config import (
-            ALIPAY_APPID, ALIPAY_GATEWAY, ALIPAY_RETURN_URL, ALIPAY_NOTIFY_URL,
+            ALIPAY_APP_ID, ALIPAY_GATEWAY, ALIPAY_RETURN_URL, ALIPAY_NOTIFY_URL,
             ORDER_TIMEOUT_MINUTES, QR_TIMEOUT_MINUTES
         )
         
         config_info = {
-            'ALIPAY_APPID': ALIPAY_APPID[:10] + '...' if ALIPAY_APPID else 'Not set',
+            'ALIPAY_APP_ID': ALIPAY_APP_ID[:10] + '...' if ALIPAY_APP_ID else 'Not set',
             'ALIPAY_GATEWAY': ALIPAY_GATEWAY,
             'ALIPAY_RETURN_URL': ALIPAY_RETURN_URL,
             'ALIPAY_NOTIFY_URL': ALIPAY_NOTIFY_URL,
@@ -445,11 +445,16 @@ def test_config():
         })
 
 @app.route('/success')
-@login_required
 def payment_success():
     """支付成功页面"""
     order_id = request.args.get('order_id')
-    return render_template('success.html', order_id=order_id)
+    status = request.args.get('status', 'pending')
+    message = request.args.get('message', '')
+    
+    return render_template('success.html', 
+                         order_id=order_id, 
+                         status=status, 
+                         message=message)
 
 # 支付成功通知处理
 def send_payment_success_notification(order_id):
@@ -468,7 +473,7 @@ def send_payment_success_notification(order_id):
 
 # 修改函数签名和实现
 async def send_telegram_notification(order_id):
-    """发送Telegram通知并删除二维码消息（异步）"""
+    """发送Telegram通知并删除二维码消息（异步）- 增强版"""
     try:
         # 创建Bot实例
         bot = Bot(token=TELEGRAM_BOT_TOKEN)
@@ -479,36 +484,56 @@ async def send_telegram_notification(order_id):
         c.execute("SELECT chat_id, message_id, username, amount, subject FROM orders WHERE id = ?", (order_id,))
         order = c.fetchone()
         
-        if order and order[0] and order[1]:  # 确保有chat_id和message_id
+        if order and order[0]:  # 确保有chat_id
             chat_id, message_id, username, amount, subject = order
             
-            # 删除二维码消息
-            try:
-                await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
-                logger.info(f"已删除订单 {order_id} 的二维码消息")
-                
-                # 清除数据库中的message_id
-                c.execute("UPDATE orders SET message_id = NULL WHERE id = ?", (order_id,))
-                
-            except Exception as e:
-                logger.warning(f"删除二维码消息失败: {e}")
+            # 删除二维码消息（如果存在）
+            if message_id:
+                try:
+                    await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+                    logger.info(f"已删除订单 {order_id} 的二维码消息")
+                    
+                    # 清除数据库中的message_id
+                    c.execute("UPDATE orders SET message_id = NULL WHERE id = ?", (order_id,))
+                    
+                except Exception as e:
+                    logger.warning(f"删除二维码消息失败: {e}")
             
             # 发送支付成功通知
             success_message = f"✅ 支付成功！\n💰 金额：{amount}元\n📝 商品：{subject}\n🆔 订单号：{order_id}\n\n感谢您的购买！"
-            keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]
-            reply_markup = InlineKeyboardMarkup(keyboard)
             
-            await bot.send_message(
-                chat_id=int(chat_id),
-                text=success_message,
-                reply_markup=reply_markup
-            )
+            try:
+                keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]
+                reply_markup = InlineKeyboardMarkup(keyboard)
+                
+                await bot.send_message(
+                    chat_id=int(chat_id),
+                    text=success_message,
+                    reply_markup=reply_markup
+                )
+                logger.info(f"支付成功通知已发送给用户 {chat_id}")
+                
+            except Exception as e:
+                logger.error(f"发送支付成功通知失败: {e}")
+                # 即使发送失败，也尝试发送简单文本消息
+                try:
+                    await bot.send_message(
+                        chat_id=int(chat_id),
+                        text=success_message
+                    )
+                    logger.info(f"简化版支付成功通知已发送给用户 {chat_id}")
+                except Exception as e2:
+                    logger.error(f"发送简化版通知也失败: {e2}")
+        else:
+            logger.warning(f"订单 {order_id} 缺少chat_id信息，无法发送通知")
             
         conn.commit()
         conn.close()
         
     except Exception as e:
-        logger.error(f"Error in telegram notification: {e}")
+        logger.error(f"Telegram通知处理异常: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
 
 def run_async_notification(order_id):
     """运行异步通知任务"""
@@ -523,7 +548,15 @@ def run_async_notification(order_id):
 # 支付宝回调处理
 @app.route('/alipay/notify', methods=['POST'])
 def alipay_notify():
-    """支付宝异步通知处理 - 安全加固版本"""
+    """支付宝异步通知处理 - 修复版本"""
+    # 添加详细的请求日志
+    logger.info("=== 收到支付宝异步通知请求 ===")
+    logger.info(f"请求方法: {request.method}")
+    logger.info(f"请求来源IP: {request.remote_addr}")
+    logger.info(f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}")
+    logger.info(f"Content-Type: {request.headers.get('Content-Type', 'Unknown')}")
+    logger.info(f"请求数据: {request.form.to_dict()}")
+    
     try:
         from bot_common import update_order, get_order_by_id
         from alipay import AliPay
@@ -550,23 +583,28 @@ def alipay_notify():
             logger.error(f"Order {out_trade_no} not found")
             return 'fail'
             
+        # 修复：正确的字段索引
+        # order结构: [id, user_id, amount, status, chat_id, message_id, username, created_at, subject]
+        order_status = order[3]  # status字段是索引3
+        order_amount = float(order[2])  # amount字段是索引2
+        
         # 防止重复处理已支付订单
-        if order[4] == 'paid':  # 假设第4个字段是状态
+        if order_status == 'paid':
             logger.info(f"Order {out_trade_no} already paid, ignoring")
             return 'success'
         
         # 验证订单金额
-        order_amount = float(order[3])  # 假设第3个字段是金额
         if abs(total_amount - order_amount) > 0.01:  # 允许1分钱误差
             logger.error(f"Amount mismatch for order {out_trade_no}: expected {order_amount}, got {total_amount}")
             return 'fail'
         
         # 初始化支付宝客户端
+        from config import alipay_config
         alipay = AliPay(
-            appid=os.getenv('ALIPAY_APP_ID'),
+            appid=alipay_config.app_id,
             app_notify_url=None,
-            app_private_key_string=os.getenv('ALIPAY_PRIVATE_KEY'),
-            alipay_public_key_string=os.getenv('ALIPAY_PUBLIC_KEY'),
+            app_private_key_string=alipay_config.app_private_key,
+            alipay_public_key_string=alipay_config.alipay_public_key,
             sign_type="RSA2",
             debug=False
         )
@@ -612,11 +650,11 @@ def auto_check_payments():
         
         # 获取所有待支付订单
         orders = get_orders()
-        pending_orders = [order for order in orders if order[4] == 'pending']
+        pending_orders = [order for order in orders if order[3] == 'pending']
         
         for order in pending_orders:
             order_id = order[0]
-            created_time = datetime.fromisoformat(order[5])
+            created_time = datetime.fromisoformat(order[7])
             
             # 检查订单是否超时（这里设置为30分钟）
             if datetime.now() - created_time > timedelta(minutes=30):
@@ -663,11 +701,11 @@ def list_orders():
         
         # 计算统计信息
         total_orders = len(orders)
-        paid_orders = len([order for order in orders if order[4] == 'paid'])
-        pending_orders = len([order for order in orders if order[4] == 'pending'])
-        expired_orders = len([order for order in orders if order[4] == 'expired'])
+        paid_orders = len([order for order in orders if order[3] == 'paid'])
+        pending_orders = len([order for order in orders if order[3] == 'pending'])
+        expired_orders = len([order for order in orders if order[3] == 'expired'])
         
-        total_amount = sum(float(order[3]) for order in orders if order[4] == 'paid')
+        total_amount = sum(float(order[2]) for order in orders if order[3] == 'paid')
         
         stats = {
             'total_orders': total_orders,
@@ -841,19 +879,136 @@ def restore_config():
         flash(f'配置恢复失败: {str(e)}', 'error')
         return redirect(url_for('config_page'))
 
-if __name__ == '__main__':
-    # 初始化数据库
+# 支付宝同步返回处理
+@app.route('/clientarea')
+def alipay_return():
+    """处理支付宝同步返回"""
     try:
-        from bot_common import init_db
-        init_db()
-        logger.info("Database initialized successfully")
+        from alipay import AliPay
+        import os
+        
+        # 获取返回参数
+        data = request.args.to_dict()
+        logger.info(f"收到支付宝同步返回: {data}")
+        
+        out_trade_no = data.get('out_trade_no')
+        if not out_trade_no:
+            return redirect('/success?status=error&message=订单号缺失')
+        
+        # 初始化支付宝客户端进行验签
+        alipay = AliPay(
+            appid=os.getenv('ALIPAY_APP_ID'),
+            app_notify_url=None,
+            app_private_key_string=os.getenv('ALIPAY_PRIVATE_KEY'),
+            alipay_public_key_string=os.getenv('ALIPAY_PUBLIC_KEY'),
+            sign_type="RSA2",
+            debug=False
+        )
+        
+        # 验证签名
+        sign = data.pop('sign', None)
+        if sign and alipay.verify(data, sign):
+            # 签名验证成功，主动查询支付状态
+            payment_status = check_and_update_payment_status(out_trade_no)
+            return redirect(f'/success?order_id={out_trade_no}&status={payment_status}')
+        else:
+            logger.warning(f"同步返回签名验证失败: {out_trade_no}")
+            return redirect(f'/success?order_id={out_trade_no}&status=pending')
+            
     except Exception as e:
-        logger.error(f"Failed to initialize database: {e}")
-    
-    # 启动Flask应用
-    app.run(host='0.0.0.0', port=5000, debug=True)
+        logger.error(f"处理同步返回时出错: {e}")
+        return redirect('/success?status=error&message=处理失败')
 
-# 在 clear_orders_confirm 函数后添加以下代码
+# 主动查询支付状态
+def check_and_update_payment_status(order_id):
+    """主动查询支付宝接口检查支付状态"""
+    try:
+        from alipay import AliPay
+        from bot_common import get_order_by_id, update_order
+        import os
+        
+        # 获取订单信息
+        order = get_order_by_id(order_id)
+        if not order:
+            logger.error(f"订单 {order_id} 不存在")
+            return 'not_found'
+        
+        # 如果订单已经是已支付状态，直接返回
+        if order[3] == 'paid':
+            return 'paid'
+        
+        # 初始化支付宝客户端
+        alipay = AliPay(
+            appid=os.getenv('ALIPAY_APP_ID'),
+            app_notify_url=None,
+            app_private_key_string=os.getenv('ALIPAY_PRIVATE_KEY'),
+            alipay_public_key_string=os.getenv('ALIPAY_PUBLIC_KEY'),
+            sign_type="RSA2",
+            debug=False
+        )
+        
+        # 调用支付宝查询接口
+        result = alipay.api_alipay_trade_query(out_trade_no=order_id)
+        logger.info(f"支付宝查询结果: {result}")
+        
+        if result.get('code') == '10000':  # 查询成功
+            trade_status = result.get('trade_status')
+            
+            if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
+                # 支付成功，更新订单状态
+                update_order(order_id, 'paid')
+                logger.info(f"订单 {order_id} 支付状态更新为已支付")
+                
+                # 发送支付成功通知
+                send_payment_success_notification(order_id)
+                
+                return 'paid'
+            elif trade_status in ['WAIT_BUYER_PAY']:
+                return 'pending'
+            elif trade_status in ['TRADE_CLOSED']:
+                update_order(order_id, 'cancelled')
+                return 'cancelled'
+            else:
+                logger.warning(f"未知的交易状态: {trade_status}")
+                return 'unknown'
+        else:
+            logger.error(f"查询支付状态失败: {result}")
+            return 'query_failed'
+            
+    except Exception as e:
+        logger.error(f"查询支付状态时出错: {e}")
+        return 'error'
+
+# API接口：检查支付状态
+@app.route('/api/check-payment-status', methods=['POST'])
+def api_check_payment_status():
+    """API接口：检查支付状态"""
+    try:
+        data = request.get_json()
+        order_id = data.get('order_id')
+        
+        if not order_id:
+            return jsonify({'success': False, 'message': '订单号不能为空'})
+        
+        status = check_and_update_payment_status(order_id)
+        
+        return jsonify({
+            'success': True,
+            'status': status,
+            'message': {
+                'paid': '支付成功',
+                'pending': '等待支付',
+                'cancelled': '订单已取消',
+                'not_found': '订单不存在',
+                'query_failed': '查询失败',
+                'error': '系统错误',
+                'unknown': '未知状态'
+            }.get(status, '未知状态')
+        })
+        
+    except Exception as e:
+        logger.error(f"API检查支付状态时出错: {e}")
+        return jsonify({'success': False, 'message': '系统错误'})
 
 @app.route('/clear_orders_execute', methods=['POST'])
 @login_required
@@ -870,3 +1025,45 @@ def clear_orders_execute():
     
     return redirect(url_for('index'))
 
+@app.route('/api/orders/status', methods=['GET'])
+@login_required
+def check_orders_status():
+    """检查订单状态是否有更新"""
+    try:
+        from bot_common import get_orders
+        
+        # 获取所有待支付订单
+        orders = get_orders()
+        pending_orders = [order for order in orders if order[3] == 'pending']
+        
+        updated = False
+        
+        # 检查每个待支付订单的状态
+        for order in pending_orders:
+            order_id = order[0]
+            # 主动查询支付状态
+            status = check_and_update_payment_status(order_id)
+            if status == 'paid':
+                updated = True
+        
+        return jsonify({
+            'success': True,
+            'updated': updated,
+            'pending_count': len(pending_orders)
+        })
+        
+    except Exception as e:
+        logger.error(f"检查订单状态时出错: {e}")
+        return jsonify({'success': False, 'message': '系统错误'})
+
+if __name__ == '__main__':
+    # 初始化数据库
+    try:
+        from bot_common import init_db
+        init_db()
+        logger.info("Database initialized successfully")
+    except Exception as e:
+        logger.error(f"Failed to initialize database: {e}")
+    
+    # 启动Flask应用
+    app.run(host='0.0.0.0', port=5000, debug=True)
