@@ -688,10 +688,9 @@ def alipay_notify():
         # 只处理成功的交易状态
         if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
             try:
-                # 统一使用 update_order_with_audit
+                # 统一使用 update_order_with_audit（已包含通知逻辑）
                 if update_order_with_audit(out_trade_no, 'paid', f"支付宝回调-{trade_status}", "alipay_callback"):
                     logger.info(f"订单 {out_trade_no} 支付状态更新成功")
-                    enqueue_notification(out_trade_no)
                     return 'success'
                 else:
                     logger.error(f"订单 {out_trade_no} 状态更新失败")
@@ -1194,13 +1193,9 @@ def check_and_update_payment_status(order_id):
             trade_status = result.get('trade_status')
             
             if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
-                # 使用增强的状态更新
+                # 使用增强的状态更新（已包含通知逻辑）
                 if update_order_with_audit(order_id, 'paid', f"主动查询-{trade_status}", "status_query"):
                     logger.info(f"订单 {order_id} 支付状态更新为已支付")
-                    
-                    # 异步发送通知
-                    enqueue_notification(order_id)
-                    
                     return 'paid'
                 else:
                     logger.error(f"订单 {order_id} 状态更新失败")
