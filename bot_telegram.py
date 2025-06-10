@@ -168,7 +168,7 @@ async def button_click(update: Update, context: CallbackContext):
         keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]
         reply_markup = InlineKeyboardMarkup(keyboard)
         await query.edit_message_text(
-            '请输入自定义充值金额（单位：元）\n\n💡 示例：88.88\n⚠️ 最小金额：0.01元，最大金额：999999999元',
+            '请输入自定义充值金额（单位：RMB）\n\n💡 示例：88.88\n⚠️ 最小金额：0.01元，最大金额：999999999元',
             reply_markup=reply_markup
         )
         return
@@ -239,7 +239,7 @@ async def handle_message(update: Update, context: CallbackContext):
             reply_markup = InlineKeyboardMarkup(keyboard)
             
             await update.message.reply_text(
-                f'✅ 充值金额：{amount}元\n\n请输入商品说明（可选）：\n\n💡 示例：\n• 会员充值\n• 游戏点卡\n• VIP服务\n\n或点击下方按钮使用默认说明',
+                f'✅ 充值金额：{amount}元\n\n请输入商品说明：\n\n💡 示例：\n• TG-|试用|1h1g|独享带宽|200m|试用\n\n或点击下方按钮使用默认说明',
                 reply_markup=reply_markup
             )
             

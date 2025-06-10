@@ -14,8 +14,9 @@ import string
 import io
 import base64
 from PIL import Image, ImageDraw, ImageFont
+import queue
+from decimal import Decimal
 
-# 添加Telegram相关导入
 # 添加Telegram相关导入
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_GROUP_ID
@@ -31,6 +32,63 @@ logger = logging.getLogger(__name__)
 
 # 验证码存储（在生产环境中应该使用Redis等缓存系统）
 captcha_store = {}
+
+# 通知队列
+notification_queue = queue.Queue()
+
+def process_notification_queue():
+    """处理通知队列的后台线程"""
+    while True:
+        try:
+            notification_data = notification_queue.get(timeout=1)
+            if notification_data is None:  # 退出信号
+                break
+
+            order_id = notification_data['order_id']
+            retry_count = notification_data.get('retry_count', 0)
+            max_retries = 3
+
+            try:
+                # 发送通知
+                thread = threading.Thread(target=run_async_notification, args=(order_id,))
+                thread.daemon = True
+                thread.start()
+                thread.join(timeout=30)  # 30秒超时
+
+                if thread.is_alive():
+                    raise Exception("通知发送超时")
+
+                logging.info(f"订单 {order_id} 通知发送成功")
+
+            except Exception as e:
+                logging.error(f"订单 {order_id} 通知发送失败: {e}")
+
+                # 重试机制
+                if retry_count < max_retries:
+                    retry_delay = 2 ** retry_count  # 指数退避
+                    time.sleep(retry_delay)
+
+                    notification_data['retry_count'] = retry_count + 1
+                    notification_queue.put(notification_data)
+                    logging.info(f"订单 {order_id} 通知将在 {retry_delay} 秒后重试")
+                else:
+                    logging.error(f"订单 {order_id} 通知发送失败，已达最大重试次数")
+
+            notification_queue.task_done()
+
+        except queue.Empty:
+            continue
+        except Exception as e:
+            logging.error(f"处理通知队列时出错: {e}")
+
+def enqueue_notification(order_id):
+    """将通知加入队列"""
+    notification_queue.put({'order_id': order_id, 'retry_count': 0})
+    logging.info(f"订单 {order_id} 通知已加入队列")
+
+# 启动通知处理线程
+notification_thread = threading.Thread(target=process_notification_queue, daemon=True)
+notification_thread.start()
 
 # 登录装饰器
 def login_required(f):
@@ -347,6 +405,12 @@ def buy_product_route(product_id):
             flash('创建订单失败', 'error')
             return redirect(url_for('index'))
         
+        # 🚀 确保监控已启动（双重保险）
+        try:
+            start_ultra_fast_order_monitor(order_id)
+        except Exception as e:
+            logger.warning(f"重复启动监控失败（可能已启动）: {e}")
+        
         # 生成支付宝支付链接
         pay_url = generate_alipay_url(order_id, total_amount, subject)
         
@@ -354,20 +418,13 @@ def buy_product_route(product_id):
             flash('生成支付链接失败', 'error')
             return redirect(url_for('index'))
         
-        # 生成二维码
-        qr_filename = generate_qr_code(pay_url)
-        
-        if not qr_filename:
-            flash('生成二维码失败', 'error')
-            return redirect(url_for('index'))
-        
-        # 返回支付页面
+        # 返回支付页面（使用订单ID作为二维码标识）
         return render_template('show_qr.html', 
-                             qr_filename=qr_filename, 
+                             qr_file=f'../qr_image/{order_id}',  # 修改：使用二维码服务路由
                              order_id=order_id, 
                              amount=total_amount,
                              subject=subject,
-                             pay_url=pay_url)
+                             payment_url=pay_url)  # 修改：使用正确的变量名
         
     except Exception as e:
         logger.error(f"Error in buy_product_route: {e}")
@@ -463,29 +520,26 @@ def send_payment_success_notification(order_id):
         # 这里可以添加发送通知的逻辑
         logger.info(f"Payment success notification sent for order: {order_id}")
         
-        # 启动异步任务发送Telegram通知
-        thread = threading.Thread(target=run_async_notification, args=(order_id,))
-        thread.daemon = True
-        thread.start()
+        # 使用队列发送Telegram通知
+        enqueue_notification(order_id)
         
     except Exception as e:
         logger.error(f"Error sending payment notification: {e}")
 
-# 修改函数签名和实现
 async def send_telegram_notification(order_id):
-    """发送Telegram通知并删除二维码消息（异步）- 增强版"""
+    """发送Telegram通知并删除二维码消息（异步）- 修复版"""
+    conn = None
     try:
+        from bot_common import get_order_by_id
+        
         # 创建Bot实例
         bot = Bot(token=TELEGRAM_BOT_TOKEN)
         
         # 从数据库获取订单信息
-        conn = sqlite3.connect('database.db')
-        c = conn.cursor()
-        c.execute("SELECT chat_id, message_id, username, amount, subject FROM orders WHERE id = ?", (order_id,))
-        order = c.fetchone()
+        order = get_order_by_id(order_id)
         
-        if order and order[0]:  # 确保有chat_id
-            chat_id, message_id, username, amount, subject = order
+        if order and order[4]:  # 确保有chat_id (索引4)
+            chat_id, message_id, username, amount, subject = order[4], order[5], order[6], order[2], order[8]
             
             # 删除二维码消息（如果存在）
             if message_id:
@@ -493,8 +547,12 @@ async def send_telegram_notification(order_id):
                     await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
                     logger.info(f"已删除订单 {order_id} 的二维码消息")
                     
-                    # 清除数据库中的message_id
+                    # 正确清除数据库中的message_id
+                    conn = sqlite3.connect('database.db')
+                    c = conn.cursor()
                     c.execute("UPDATE orders SET message_id = NULL WHERE id = ?", (order_id,))
+                    conn.commit()
+                    logger.info(f"已清除订单 {order_id} 的message_id")
                     
                 except Exception as e:
                     logger.warning(f"删除二维码消息失败: {e}")
@@ -527,13 +585,13 @@ async def send_telegram_notification(order_id):
         else:
             logger.warning(f"订单 {order_id} 缺少chat_id信息，无法发送通知")
             
-        conn.commit()
-        conn.close()
-        
     except Exception as e:
         logger.error(f"Telegram通知处理异常: {e}")
         import traceback
         logger.error(traceback.format_exc())
+    finally:
+        if conn:
+            conn.close()
 
 def run_async_notification(order_id):
     """运行异步通知任务"""
@@ -556,49 +614,63 @@ def alipay_notify():
     logger.info(f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}")
     logger.info(f"Content-Type: {request.headers.get('Content-Type', 'Unknown')}")
     logger.info(f"请求数据: {request.form.to_dict()}")
-    
+
     try:
-        from bot_common import update_order, get_order_by_id
+        from bot_common import get_order_by_id, update_order_with_audit
+        from config import get_alipay_client
         from alipay import AliPay
-        import os
-        
+
         # 获取支付宝回调数据
         data = request.form.to_dict()
         logger.info(f"Received Alipay notification for order: {data.get('out_trade_no')}")
-        
+
         # 基本参数验证
         required_fields = ['out_trade_no', 'trade_status', 'total_amount', 'trade_no']
         for field in required_fields:
             if not data.get(field):
                 logger.error(f"Missing required field: {field}")
                 return 'fail'
-        
+
         out_trade_no = data.get('out_trade_no')
         trade_status = data.get('trade_status')
         total_amount = float(data.get('total_amount'))
-        
+
         # 检查订单是否存在且状态正确
         order = get_order_by_id(out_trade_no)
         if not order:
             logger.error(f"Order {out_trade_no} not found")
             return 'fail'
-            
+
         # 修复：正确的字段索引
         # order结构: [id, user_id, amount, status, chat_id, message_id, username, created_at, subject]
         order_status = order[3]  # status字段是索引3
         order_amount = float(order[2])  # amount字段是索引2
-        
+
         # 防止重复处理已支付订单
         if order_status == 'paid':
             logger.info(f"Order {out_trade_no} already paid, ignoring")
             return 'success'
-        
-        # 验证订单金额
-        if abs(total_amount - order_amount) > 0.01:  # 允许1分钱误差
-            logger.error(f"Amount mismatch for order {out_trade_no}: expected {order_amount}, got {total_amount}")
+
+        # 获取支付金额（使用Decimal精确处理）
+        total_amount = Decimal(str(data.get('total_amount')))
+        order_amount = Decimal(str(order[2]))
+
+        # 精确金额比较（容差0.01元）
+        amount_tolerance = Decimal('0.01')
+        if abs(total_amount - order_amount) > amount_tolerance:
+            logger.error(f"订单 {out_trade_no} 金额不匹配: 期望 {order_amount}, 实际 {total_amount}")
             return 'fail'
-        
-        # 初始化支付宝客户端
+
+        # 修复签名验证逻辑
+        sign = data.get('sign')
+        if not sign:
+            logger.error("Missing signature in notification")
+            return 'fail'
+
+        # 创建验证数据副本，不修改原始数据
+        verify_data = {k: v for k, v in data.items() if k != 'sign'}
+
+        # 使用AliPay类进行签名验证
         from config import alipay_config
         alipay = AliPay(
             appid=alipay_config.app_id,
@@ -608,39 +680,192 @@ def alipay_notify():
             sign_type="RSA2",
             debug=False
         )
-        
-        # 验证签名 - 关键安全步骤
-        sign = data.pop('sign', None)
-        if not sign:
-            logger.error("Missing signature in notification")
-            return 'fail'
-            
-        if not alipay.verify(data, sign):
+
+        if not alipay.verify(verify_data, sign):
             logger.error(f"Invalid signature for order {out_trade_no}")
             return 'fail'
-        
+
         # 只处理成功的交易状态
         if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
             try:
-                # 使用事务确保数据一致性
-                update_order(out_trade_no, 'paid')
-                logger.info(f"Order {out_trade_no} marked as paid successfully")
-                
-                # 发送支付成功通知
-                send_payment_success_notification(out_trade_no)
-                
-                return 'success'
+                # 统一使用 update_order_with_audit
+                if update_order_with_audit(out_trade_no, 'paid', f"支付宝回调-{trade_status}", "alipay_callback"):
+                    logger.info(f"订单 {out_trade_no} 支付状态更新成功")
+                    enqueue_notification(out_trade_no)
+                    return 'success'
+                else:
+                    logger.error(f"订单 {out_trade_no} 状态更新失败")
+                    return 'fail'
             except Exception as e:
-                logger.error(f"Error updating order {out_trade_no}: {str(e)}")
+                logger.error(f"订单 {out_trade_no} 状态更新异常: {str(e)}")
                 return 'fail'
         else:
             logger.info(f"Unhandled trade status {trade_status} for order {out_trade_no}")
             return 'success'
-            
+
     except Exception as e:
         # 不要在日志中暴露敏感信息
         logger.error(f"Error processing Alipay notification: {type(e).__name__}")
         return 'fail'
+
+def start_order_monitor(order_id, timeout_minutes=30):
+    """为特定订单启动实时监控线程"""
+    def monitor_order():
+        start_time = datetime.now()
+        check_interval = 10  # 每10秒检查一次
+        
+        while True:
+            try:
+                from bot_common import get_orders, update_order_with_audit
+                
+                # 检查订单是否还存在且为待支付状态
+                orders = get_orders()
+                current_order = next((o for o in orders if o[0] == order_id and o[3] == 'pending'), None)
+                
+                if not current_order:
+                    logger.info(f"订单 {order_id} 已不存在或状态已变更，停止监控")
+                    break
+                
+                # 检查是否超时
+                if datetime.now() - start_time > timedelta(minutes=timeout_minutes):
+                    logger.info(f"订单 {order_id} 监控超时，标记为过期")
+                    update_order_with_audit(order_id, 'expired', '订单超时', 'auto_monitor')
+                    break
+                
+                # 主动查询支付状态
+                logger.info(f"实时检查订单 {order_id} 支付状态")
+                status = check_and_update_payment_status(order_id)
+                
+                # 如果支付成功，停止监控
+                if status == 'paid':
+                    logger.info(f"订单 {order_id} 支付成功，停止监控")
+                    break
+                
+                # 等待下次检查
+                time.sleep(check_interval)
+                
+            except Exception as e:
+                logger.error(f"监控订单 {order_id} 时发生错误: {e}")
+                time.sleep(check_interval)
+    
+    # 启动监控线程
+    monitor_thread = threading.Thread(target=monitor_order, daemon=True)
+    monitor_thread.start()
+    logger.info(f"已启动订单 {order_id} 的实时监控线程")
+
+def start_smart_order_monitor(order_id, timeout_minutes=30):
+    """智能监控：根据时间调整检查频率"""
+    def smart_monitor_order():
+        start_time = datetime.now()
+        
+        # 智能检查间隔：前5分钟每10秒，5-15分钟每30秒，15分钟后每60秒
+        def get_check_interval(elapsed_minutes):
+            if elapsed_minutes < 5:
+                return 3  # 前5分钟每10秒检查
+            elif elapsed_minutes < 15:
+                return 15  # 5-15分钟每30秒检查
+            else:
+                return 30  # 15分钟后每60秒检查
+        
+        while True:
+            try:
+                from bot_common import get_orders, update_order_with_audit
+                
+                elapsed_time = datetime.now() - start_time
+                elapsed_minutes = elapsed_time.total_seconds() / 60
+                
+                # 检查超时
+                if elapsed_minutes > timeout_minutes:
+                    logger.info(f"订单 {order_id} 监控超时，标记为过期")
+                    update_order_with_audit(order_id, 'expired', '订单超时', 'auto_monitor')
+                    break
+                
+                # 检查订单状态
+                orders = get_orders()
+                current_order = next((o for o in orders if o[0] == order_id and o[3] == 'pending'), None)
+                
+                if not current_order:
+                    logger.info(f"订单 {order_id} 状态已变更，停止监控")
+                    break
+                
+                # 主动查询支付状态
+                logger.info(f"智能检查订单 {order_id} 支付状态 (已监控 {elapsed_minutes:.1f} 分钟)")
+                status = check_and_update_payment_status(order_id)
+                
+                if status == 'paid':
+                    logger.info(f"订单 {order_id} 支付成功，停止监控")
+                    break
+                
+                # 根据时间调整检查间隔
+                check_interval = get_check_interval(elapsed_minutes)
+                time.sleep(check_interval)
+                
+            except Exception as e:
+                logger.error(f"智能监控订单 {order_id} 时发生错误: {e}")
+                time.sleep(30)
+    
+    monitor_thread = threading.Thread(target=smart_monitor_order, daemon=True)
+    monitor_thread.start()
+    logger.info(f"已启动订单 {order_id} 的智能监控线程")
+
+def start_ultra_fast_order_monitor(order_id, timeout_minutes=30):
+    """超快速订单监控：优化的检查间隔"""
+    def ultra_fast_monitor_order():
+        start_time = datetime.now()
+        
+        # 您优化的智能检查间隔
+        def get_check_interval(elapsed_minutes):
+            if elapsed_minutes < 5:
+                return 3  # 前5分钟每3秒检查 - 极速响应
+            elif elapsed_minutes < 15:
+                return 15  # 5-15分钟每15秒检查 - 快速响应
+            else:
+                return 30  # 15分钟后每30秒检查 - 正常响应
+        
+        logger.info(f"启动订单 {order_id} 的超快速监控 (3秒间隔)")
+        
+        while True:
+            try:
+                from bot_common import get_orders, update_order_with_audit
+                
+                elapsed_time = datetime.now() - start_time
+                elapsed_minutes = elapsed_time.total_seconds() / 60
+                
+                # 检查超时
+                if elapsed_minutes > timeout_minutes:
+                    logger.info(f"订单 {order_id} 监控超时，标记为过期")
+                    update_order_with_audit(order_id, 'expired', '订单超时', 'auto_monitor')
+                    break
+                
+                # 检查订单是否还存在且为待支付状态
+                orders = get_orders()
+                current_order = next((o for o in orders if o[0] == order_id and o[3] == 'pending'), None)
+                
+                if not current_order:
+                    logger.info(f"订单 {order_id} 状态已变更，停止监控")
+                    break
+                
+                # 主动查询支付状态
+                current_interval = get_check_interval(elapsed_minutes)
+                logger.info(f"超快速检查订单 {order_id} 支付状态 (间隔{current_interval}秒, 已监控{elapsed_minutes:.1f}分钟)")
+                
+                status = check_and_update_payment_status(order_id)
+                
+                if status == 'paid':
+                    logger.info(f"🎉 订单 {order_id} 支付成功！监控耗时 {elapsed_minutes:.1f} 分钟")
+                    break
+                
+                # 使用优化的检查间隔
+                check_interval = get_check_interval(elapsed_minutes)
+                time.sleep(check_interval)
+                
+            except Exception as e:
+                logger.error(f"超快速监控订单 {order_id} 时发生错误: {e}")
+                time.sleep(5)  # 出错时等待5秒
+    
+    monitor_thread = threading.Thread(target=ultra_fast_monitor_order, daemon=True)
+    monitor_thread.start()
+    logger.info(f"✅ 已启动订单 {order_id} 的超快速监控线程")
 
 # 自动检查支付状态
 def auto_check_payments():
@@ -923,9 +1148,9 @@ def alipay_return():
 def check_and_update_payment_status(order_id):
     """主动查询支付宝接口检查支付状态"""
     try:
-        from alipay import AliPay
-        from bot_common import get_order_by_id, update_order
-        import os
+        from config import get_alipay_client
+        from bot_common import get_order_by_id, update_order_with_audit
+        import json
         
         # 获取订单信息
         order = get_order_by_id(order_id)
@@ -937,46 +1162,70 @@ def check_and_update_payment_status(order_id):
         if order[3] == 'paid':
             return 'paid'
         
-        # 初始化支付宝客户端
-        alipay = AliPay(
-            appid=os.getenv('ALIPAY_APP_ID'),
-            app_notify_url=None,
-            app_private_key_string=os.getenv('ALIPAY_PRIVATE_KEY'),
-            alipay_public_key_string=os.getenv('ALIPAY_PUBLIC_KEY'),
-            sign_type="RSA2",
-            debug=False
-        )
+        # 使用正确的支付宝客户端初始化方式
+        alipay_client = get_alipay_client()
+        
+        # 构造查询请求
+        from alipay.aop.api.request.AlipayTradeQueryRequest import AlipayTradeQueryRequest
+        from alipay.aop.api.domain.AlipayTradeQueryModel import AlipayTradeQueryModel
+        
+        model = AlipayTradeQueryModel()
+        model.out_trade_no = order_id
+        
+        request = AlipayTradeQueryRequest()
+        request.biz_model = model
         
         # 调用支付宝查询接口
-        result = alipay.api_alipay_trade_query(out_trade_no=order_id)
+        response_str = alipay_client.execute(request)
+        logger.info(f"支付宝原始响应: {response_str}")
+        
+        # 关键修复：解析JSON字符串为字典
+        try:
+            response_dict = json.loads(response_str)
+        except json.JSONDecodeError as e:
+            logger.error(f"解析支付宝响应JSON失败: {e}, 原始响应: {response_str}")
+            return 'parse_error'
+        
+        # 🔧 修复：直接使用响应字典，而不是查找不存在的键
+        result = response_dict
         logger.info(f"支付宝查询结果: {result}")
         
         if result.get('code') == '10000':  # 查询成功
             trade_status = result.get('trade_status')
             
             if trade_status in ['TRADE_SUCCESS', 'TRADE_FINISHED']:
-                # 支付成功，更新订单状态
-                update_order(order_id, 'paid')
-                logger.info(f"订单 {order_id} 支付状态更新为已支付")
-                
-                # 发送支付成功通知
-                send_payment_success_notification(order_id)
-                
-                return 'paid'
+                # 使用增强的状态更新
+                if update_order_with_audit(order_id, 'paid', f"主动查询-{trade_status}", "status_query"):
+                    logger.info(f"订单 {order_id} 支付状态更新为已支付")
+                    
+                    # 异步发送通知
+                    enqueue_notification(order_id)
+                    
+                    return 'paid'
+                else:
+                    logger.error(f"订单 {order_id} 状态更新失败")
+                    return 'update_failed'
             elif trade_status in ['WAIT_BUYER_PAY']:
                 return 'pending'
             elif trade_status in ['TRADE_CLOSED']:
-                update_order(order_id, 'cancelled')
-                return 'cancelled'
+                if update_order_with_audit(order_id, 'cancelled', f"主动查询-{trade_status}", "status_query"):
+                    return 'cancelled'
+                else:
+                    logger.error(f"订单 {order_id} 取消状态更新失败")
+                    return 'update_failed'
             else:
                 logger.warning(f"未知的交易状态: {trade_status}")
                 return 'unknown'
         else:
-            logger.error(f"查询支付状态失败: {result}")
+            error_code = result.get('code', 'unknown')
+            error_msg = result.get('msg', 'unknown error')
+            logger.error(f"查询支付状态失败: code={error_code}, msg={error_msg}")
             return 'query_failed'
             
     except Exception as e:
         logger.error(f"查询支付状态时出错: {e}")
+        import traceback
+        logger.error(f"详细错误信息: {traceback.format_exc()}")
         return 'error'
 
 # API接口：检查支付状态
@@ -986,26 +1235,30 @@ def api_check_payment_status():
     try:
         data = request.get_json()
         order_id = data.get('order_id')
-        
+
         if not order_id:
             return jsonify({'success': False, 'message': '订单号不能为空'})
-        
+
         status = check_and_update_payment_status(order_id)
-        
+
+        # 完整的状态映射
+        status_messages = {
+            'paid': '支付成功',
+            'pending': '等待支付',
+            'cancelled': '订单已取消',
+            'not_found': '订单不存在',
+            'query_failed': '查询失败',
+            'update_failed': '状态更新失败',  # 新增
+            'error': '系统错误',
+            'unknown': '未知状态'
+        }
+
         return jsonify({
-            'success': True,
+            'success': status in ['paid', 'pending', 'cancelled'],
             'status': status,
-            'message': {
-                'paid': '支付成功',
-                'pending': '等待支付',
-                'cancelled': '订单已取消',
-                'not_found': '订单不存在',
-                'query_failed': '查询失败',
-                'error': '系统错误',
-                'unknown': '未知状态'
-            }.get(status, '未知状态')
+            'message': status_messages.get(status, '未知状态')
         })
-        
+
     except Exception as e:
         logger.error(f"API检查支付状态时出错: {e}")
         return jsonify({'success': False, 'message': '系统错误'})
@@ -1056,6 +1309,35 @@ def check_orders_status():
         logger.error(f"检查订单状态时出错: {e}")
         return jsonify({'success': False, 'message': '系统错误'})
 
+@app.route('/qr_image/<order_id>')
+def serve_qr_image(order_id):
+    """提供二维码图片服务"""
+    try:
+        from bot_common import get_order_by_id, generate_alipay_url, generate_qr_code
+        
+        # 获取订单信息
+        order = get_order_by_id(order_id)
+        if not order:
+            return "订单不存在", 404
+        
+        # 重新生成支付链接和二维码
+        pay_url = generate_alipay_url(order_id, order[2], order[8])  # order[2]=amount, order[8]=subject
+        if not pay_url:
+            return "生成支付链接失败", 500
+        
+        # 生成二维码
+        qr_bio = generate_qr_code(pay_url)
+        if not qr_bio:
+            return "生成二维码失败", 500
+        
+        # 返回二维码图片
+        qr_bio.seek(0)
+        return send_file(qr_bio, mimetype='image/png', as_attachment=False)
+        
+    except Exception as e:
+        logger.error(f"提供二维码图片失败: {e}")
+        return "服务器错误", 500
+
 if __name__ == '__main__':
     # 初始化数据库
     try:
@@ -1064,6 +1346,11 @@ if __name__ == '__main__':
         logger.info("Database initialized successfully")
     except Exception as e:
         logger.error(f"Failed to initialize database: {e}")
-    
-    # 启动Flask应用
-    app.run(host='0.0.0.0', port=5000, debug=True)
+
+    try:
+        # 启动Flask应用
+        app.run(host='0.0.0.0', port=5000, debug=True)
+    finally:
+        # 清理通知队列
+        notification_queue.put(None)  # 发送退出信号
+        notification_thread.join(timeout=5)

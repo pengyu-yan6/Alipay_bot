@@ -9,6 +9,8 @@ import traceback
 from io import BytesIO
 import config
 from config import alipay_config, get_default_pay_model, get_alipay_client
+from decimal import Decimal
+import threading
 
 # 支付宝 SDK 必要导入
 from alipay.aop.api.DefaultAlipayClient import DefaultAlipayClient
@@ -17,6 +19,7 @@ from alipay.aop.api.domain.AlipayTradeWapPayModel import AlipayTradeWapPayModel
 
 
 # ========== 数据库操作 ==========
+# 在init_db函数中添加状态历史表创建
 def init_db():
     """初始化数据库，创建订单表和商品表"""
     conn = sqlite3.connect('database.db')
@@ -179,6 +182,34 @@ def init_db():
 
         logging.info("已插入默认配置数据")
 
+    # 创建订单状态历史表
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS order_status_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL,
+            old_status TEXT,
+            new_status TEXT NOT NULL,
+            changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            changed_by TEXT DEFAULT 'system',
+            change_reason TEXT,
+            FOREIGN KEY (order_id) REFERENCES orders (id)
+        )
+    ''')
+    
+    # 添加状态枚举约束
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS valid_order_statuses (
+            status TEXT PRIMARY KEY
+        )
+    ''')
+    
+    # 插入有效状态
+    valid_statuses = ['pending', 'paid', 'cancelled', 'expired']
+    for status in valid_statuses:
+        c.execute('INSERT OR IGNORE INTO valid_order_statuses (status) VALUES (?)', (status,))
+    
+    logging.info("已创建订单状态历史表和状态约束表")
+
     conn.commit()
     conn.close()
 
@@ -250,6 +281,7 @@ def generate_unique_order_id():
 from datetime import datetime
 
 
+# 在 create_order 函数的返回部分添加监控启动
 def create_order(user_id, amount, chat_id=None, message_id=None, username=None, subject=None):
     """创建新订单 - 支持自定义商品说明"""
     conn = sqlite3.connect('database.db')
@@ -290,6 +322,16 @@ def create_order(user_id, amount, chat_id=None, message_id=None, username=None, 
 
         conn.commit()
         logging.info(f"创建新订单成功: {unique_order_id}, 用户: {user_id}, 金额: {amount}, 时间: {current_time}")
+        
+        # 🚀 立即启动超快速监控
+        try:
+            from bot_flask import start_ultra_fast_order_monitor
+            start_ultra_fast_order_monitor(unique_order_id)
+            logging.info(f"✅ 订单 {unique_order_id} 超快速监控已启动")
+        except Exception as monitor_error:
+            logging.error(f"启动订单监控失败: {monitor_error}")
+            # 不影响订单创建，继续执行
+        
         return unique_order_id
 
     except Exception as e:
@@ -312,26 +354,100 @@ def get_order_by_id(order_id):
     return order
 
 
-def update_order(order_id, status):
-    """更新订单状态"""
+def update_order_with_audit(order_id, new_status, change_reason="system_update", changed_by="system"):
+    """带审计功能的订单状态更新"""
     conn = sqlite3.connect('database.db')
     c = conn.cursor()
-    
-    # 添加更新前的状态检查
-    c.execute("SELECT status FROM orders WHERE id = ?", (order_id,))
-    old_status = c.fetchone()
-    logging.info(f"更新订单 {order_id}: {old_status[0] if old_status else 'NOT_FOUND'} -> {status}")
-    
-    c.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
-    affected_rows = c.rowcount
-    conn.commit()
-    
-    # 验证更新结果
-    c.execute("SELECT status FROM orders WHERE id = ?", (order_id,))
-    new_status = c.fetchone()
-    logging.info(f"订单 {order_id} 更新结果: 影响行数={affected_rows}, 新状态={new_status[0] if new_status else 'NOT_FOUND'}")
-    
-    conn.close()
+
+    try:
+        # 开始事务
+        conn.execute('BEGIN IMMEDIATE')
+
+        # 获取当前状态（移除FOR UPDATE，SQLite不支持）
+        c.execute("SELECT status FROM orders WHERE id = ?", (order_id,))
+        result = c.fetchone()
+
+        if not result:
+            logging.error(f"订单 {order_id} 不存在")
+            conn.rollback()
+            return False
+
+        old_status = result[0]
+
+        # 幂等性检查
+        if old_status == new_status:
+            logging.info(f"订单 {order_id} 状态已为 {new_status}，跳过更新")
+            conn.commit()
+            return True
+
+        # 验证状态转换合法性
+        if not is_valid_status_transition(old_status, new_status):
+            logging.error(f"非法状态转换: {old_status} -> {new_status}")
+            conn.rollback()
+            return False
+
+        # 更新订单状态
+        c.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+        affected_rows = c.rowcount
+
+        if affected_rows == 0:
+            logging.error(f"订单 {order_id} 状态更新失败")
+            conn.rollback()
+            return False
+
+        # 检查order_status_history表是否存在
+        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='order_status_history'")
+        if c.fetchone():
+            # 记录状态变更历史
+            c.execute("""
+                INSERT INTO order_status_history 
+                (order_id, old_status, new_status, changed_by, change_reason)
+                VALUES (?, ?, ?, ?, ?)
+            """, (order_id, old_status, new_status, changed_by, change_reason))
+        else:
+            logging.warning("order_status_history表不存在，跳过历史记录")
+
+        # 提交事务
+        conn.commit()
+        logging.info(f"订单 {order_id} 状态更新成功: {old_status} -> {new_status}")
+        
+        # 在状态更新成功后添加通知逻辑
+        if new_status == 'paid':
+            # 触发支付成功通知
+            try:
+                from bot_flask import enqueue_notification
+                enqueue_notification(order_id)
+                logging.info(f"已为订单 {order_id} 加入通知队列")
+            except Exception as e:
+                logging.warning(f"加入通知队列失败: {e}")
+        
+        return True
+
+    except Exception as e:
+        conn.rollback()
+        logging.error(f"订单 {order_id} 状态更新异常: {e}")
+        return False
+    finally:
+        conn.close()
+
+def is_valid_status_transition(old_status, new_status):
+    """验证状态转换合法性"""
+    # 幂等性：相同状态转换总是允许的
+    if old_status == new_status:
+        return True
+        
+    valid_transitions = {
+        'pending': ['paid', 'cancelled', 'expired'],
+        'paid': [],  # 已支付状态不可变更（除了幂等操作）
+        'cancelled': [],
+        'expired': ['paid']  # 过期订单可以支付
+    }
+    return new_status in valid_transitions.get(old_status, [])
+
+# 保持向后兼容
+def update_order(order_id, status):
+    """向后兼容的更新函数"""
+    return update_order_with_audit(order_id, status)
 
 
 def get_orders():
@@ -431,25 +547,24 @@ def generate_qr_code(url):
             box_size=8,  # 减小盒子大小
             border=2,  # 减小边框
         )
-        
+
         # 添加数据并生成二维码
         qr.add_data(url)
         qr.make(fit=True)
-        
+
         # 创建二维码图片 - 修复：通过qr对象调用make_image
         img = qr.make_image(fill_color="black", back_color="white")
-        
+
         # 保存到字节流
         bio = BytesIO()
         img.save(bio, format='PNG')
         bio.seek(0)  # 重置指针到开头
-        
+
         return bio
-        
+
     except Exception as e:
         logging.error(f"生成二维码失败: {e}")
         return None
-
 
 # ========== 配置管理函数 ==========
 def get_all_configs():
@@ -521,3 +636,74 @@ def update_env_file(configs):
     except Exception as e:
         logging.error(f"更新环境变量文件失败: {e}")
         return False
+
+
+def get_payment_statistics():
+    """获取支付统计信息"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    
+    # 今日支付统计
+    c.execute("""
+        SELECT 
+            COUNT(*) as total_orders,
+            COUNT(CASE WHEN status = 'paid' THEN 1 END) as paid_orders,
+            COUNT(CASE WHEN status = 'pending' THEN 1 END) as pending_orders,
+            COUNT(CASE WHEN status = 'cancelled' THEN 1 END) as cancelled_orders
+        FROM orders 
+        WHERE DATE(created_at) = DATE('now', 'localtime')
+    """)
+    
+    stats = c.fetchone()
+    
+    # 状态变更延迟统计
+    c.execute("""
+        SELECT 
+            AVG(JULIANDAY(changed_at) - JULIANDAY(o.created_at)) * 24 * 60 as avg_delay_minutes
+        FROM order_status_history h
+        JOIN orders o ON h.order_id = o.id
+        WHERE h.new_status = 'paid' 
+        AND DATE(h.changed_at) = DATE('now', 'localtime')
+    """)
+    
+    delay_stats = c.fetchone()
+    conn.close()
+    
+    return {
+        'total_orders': stats[0],
+        'paid_orders': stats[1], 
+        'pending_orders': stats[2],
+        'cancelled_orders': stats[3],
+        'avg_payment_delay_minutes': delay_stats[0] if delay_stats[0] else 0
+    }
+
+def check_payment_anomalies():
+    """检查支付异常"""
+    conn = sqlite3.connect('database.db')
+    c = conn.cursor()
+    
+    # 检查长时间未支付订单
+    c.execute("""
+        SELECT id, created_at 
+        FROM orders 
+        WHERE status = 'pending' 
+        AND JULIANDAY('now', 'localtime') - JULIANDAY(created_at) > 0.5
+    """)
+    
+    overdue_orders = c.fetchall()
+    
+    # 检查状态更新失败
+    c.execute("""
+        SELECT COUNT(*) 
+        FROM orders 
+        WHERE status = 'pending' 
+        AND JULIANDAY('now', 'localtime') - JULIANDAY(created_at) > 0.1
+    """)
+    
+    stuck_orders = c.fetchone()[0]
+    conn.close()
+    
+    return {
+        'overdue_orders': len(overdue_orders),
+        'stuck_orders': stuck_orders
+    }
