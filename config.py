@@ -11,7 +11,7 @@ load_dotenv()
 
 # 创建日志记录器
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.WARNING,
     format='%(asctime)s %(levelname)s %(message)s',
     filemode='a', )
 logger = logging.getLogger('')

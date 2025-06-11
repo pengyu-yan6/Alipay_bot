@@ -558,7 +558,8 @@ async def send_telegram_notification(order_id):
                     logger.warning(f"删除二维码消息失败: {e}")
             
             # 发送支付成功通知
-            success_message = f"✅ 支付成功！\n💰 金额：{amount}元\n📝 商品：{subject}\n🆔 订单号：{order_id}\n\n感谢您的购买！"
+            success_message = (f"✅ 支付成功！\n💰 金额：{amount}元\n📝 商品：{subject}\n🆔 订单号：{order_id}\n\n感谢您的购买！"
+                               f"\n遇到问题请联系客服：https://t.me/ikun1_bot")
             
             try:
                 keyboard = [[InlineKeyboardButton("🔙 返回菜单", callback_data='back_to_menu')]]

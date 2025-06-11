@@ -239,7 +239,12 @@ async def handle_message(update: Update, context: CallbackContext):
             reply_markup = InlineKeyboardMarkup(keyboard)
             
             await update.message.reply_text(
-                f'✅ 充值金额：{amount}元\n\n请输入商品说明：\n\n💡 示例：\n• TG-|试用|1h1g|独享带宽|200m|试用\n\n或点击下方按钮使用默认说明',
+                f'✅ 充值金额：{amount}元\n\n请输入商品说明：\n\n💡 '
+                f'示例格式：\n1• TG-|试用|1h1g|独享带宽|200m|试用\n'
+                f'2·烟火云|海外购买使用|你的手机号+60 1117914641\n'
+                f'3·试用充值\n'
+                f'4·服务费\n'
+                f'\n或点击下方按钮使用默认说明',
                 reply_markup=reply_markup
             )
             
