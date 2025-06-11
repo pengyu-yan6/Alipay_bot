@@ -507,6 +507,10 @@ def generate_alipay_url(order_id, amount, subject):
         # 获取支付宝客户端
         client = get_alipay_client()
 
+        # 添加调试日志 - 修复点：详细记录私钥信息
+        logging.info(f"Alipay config: app_id={alipay_config.app_id}")
+        logging.info(f"Private key length: {len(alipay_config.app_private_key)}")
+        logging.info(f"Private key prefix: {alipay_config.app_private_key[:100]}")
 
         # 验证私钥格式
         if not alipay_config.app_private_key.startswith('-----BEGIN RSA PRIVATE KEY-----'):

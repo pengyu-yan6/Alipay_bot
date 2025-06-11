@@ -609,12 +609,12 @@ def run_async_notification(order_id):
 def alipay_notify():
     """支付宝异步通知处理 - 修复版本"""
     # 添加详细的请求日志
-    # logger.info("=== 收到支付宝异步通知请求 ===")
-    # logger.info(f"请求方法: {request.method}")
-    # logger.info(f"请求来源IP: {request.remote_addr}")
-    # logger.info(f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}")
-    # logger.info(f"Content-Type: {request.headers.get('Content-Type', 'Unknown')}")
-    # logger.info(f"请求数据: {request.form.to_dict()}")
+    logger.info("=== 收到支付宝异步通知请求 ===")
+    logger.info(f"请求方法: {request.method}")
+    logger.info(f"请求来源IP: {request.remote_addr}")
+    logger.info(f"User-Agent: {request.headers.get('User-Agent', 'Unknown')}")
+    logger.info(f"Content-Type: {request.headers.get('Content-Type', 'Unknown')}")
+    logger.info(f"请求数据: {request.form.to_dict()}")
 
     try:
         from bot_common import get_order_by_id, update_order_with_audit
@@ -1177,8 +1177,8 @@ def check_and_update_payment_status(order_id):
         
         # 调用支付宝查询接口
         response_str = alipay_client.execute(request)
-        # logger.info(f"支付宝原始响应: {response_str}")
-        #
+        logger.info(f"支付宝原始响应: {response_str}")
+        
         # 关键修复：解析JSON字符串为字典
         try:
             response_dict = json.loads(response_str)
@@ -1188,7 +1188,7 @@ def check_and_update_payment_status(order_id):
         
         # 🔧 修复：直接使用响应字典，而不是查找不存在的键
         result = response_dict
-        # logger.info(f"支付宝查询结果: {result}")
+        logger.info(f"支付宝查询结果: {result}")
         
         if result.get('code') == '10000':  # 查询成功
             trade_status = result.get('trade_status')
@@ -1215,7 +1215,7 @@ def check_and_update_payment_status(order_id):
         else:
             error_code = result.get('code', 'unknown')
             error_msg = result.get('msg', 'unknown error')
-            # logger.error(f"查询支付状态失败: code={error_code}, msg={error_msg}")
+            logger.error(f"查询支付状态失败: code={error_code}, msg={error_msg}")
             return 'query_failed'
             
     except Exception as e:
